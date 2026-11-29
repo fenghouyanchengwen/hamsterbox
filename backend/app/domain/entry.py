@@ -10,7 +10,7 @@ from pydantic import (
 )
 
 
-def _ensure_utc(value: datetime) -> datetime:
+def ensure_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
@@ -120,7 +120,7 @@ class EntryRead(BaseModel):
     @field_validator("created_at", "updated_at", mode="after")
     @classmethod
     def ensure_utc_timestamps(cls, value: datetime) -> datetime:
-        return _ensure_utc(value)
+        return ensure_utc(value)
 
 
 class EntryDetail(EntryRead):

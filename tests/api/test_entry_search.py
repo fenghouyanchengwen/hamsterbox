@@ -130,6 +130,16 @@ def test_list_item_does_not_expose_local_path_or_share_id() -> None:
     }
 
 
+def test_list_timestamps_carry_utc_offset() -> None:
+    client, session = make_client()
+    seed(session)
+
+    item = client.get("/api/entries").json()["items"][0]
+
+    assert item["created_at"].endswith("Z") or "+" in item["created_at"]
+    assert item["updated_at"].endswith("Z") or "+" in item["updated_at"]
+
+
 def test_sort_and_pagination_are_reflected_in_response() -> None:
     client, session = make_client()
     seed(session)

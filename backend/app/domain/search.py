@@ -5,7 +5,7 @@ from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.domain.entry import EntryType
+from app.domain.entry import EntryType, ensure_utc
 
 
 class SortKey(str, Enum):
@@ -52,6 +52,11 @@ class EntryListItem(BaseModel):
     created_at: datetime
     updated_at: datetime
     tag_ids: list[int] = Field(default_factory=list)
+
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def ensure_utc_timestamps(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
 
 
 class EntryPage(BaseModel):
