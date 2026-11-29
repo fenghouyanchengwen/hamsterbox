@@ -58,27 +58,20 @@ export const SYSTEM_KEY_UNCATEGORIZED = 'uncategorized'
 
 export interface Entry {
   id: number
-  /** 跨设备分享标识，UUID。前端不用它做业务判断 */
+  /** 跨设备分享标识，UUID。分享包用它识别"同一条目" */
   share_id: string
   title: string
   type: EntryType
   description: string | null
+  /** 条目整体评价，最多 10000 字符；通过 PATCH /api/entries/{id} 的 review 更新 */
+  review: string | null
+  /** temporary 是分享时派生的隐藏条目，不出现在列表与检索里 */
+  lifecycle_state: LifecycleState
   /**
-   * 封面路径。契约 §3.1 写明"仅后端使用，不在响应中泄露绝对路径"，
-   * 但 EntryRead 目前仍会返回它 —— 两处不一致，待成员二确认。
-   * 定论前前端**不要**把它当 <img src> 用：本地路径在 http 页面里加载不了。
+   * 是否有封面。后端不再返回 cover_path（契约要求不泄露本地绝对路径），
+   * 只给一个布尔值。封面图的读取方式尚未定（需要后端提供图片接口或走桥）。
    */
-  cover_path: string | null
-  /**
-   * 条目整体评价文字。
-   *
-   * ⚠ 契约 §3.1 与接口文档都要求有这个字段，但 domain/entry.py 的
-   * EntryRead/EntryCreate/EntryUpdate 目前都没有暴露它，实际响应里取不到。
-   * 见任务 T6-06，等成员二补齐模型后再接界面。
-   */
-  review?: string | null
-  /** 同上，后端模型尚未暴露 */
-  lifecycle_state?: LifecycleState
+  has_cover: boolean
   created_at: string
   updated_at: string
 }
@@ -249,9 +242,8 @@ export interface EntryUpdatePayload {
   title?: string
   type?: EntryType
   description?: string | null
-  cover_path?: string | null
-  /** 契约允许，但后端模型还没暴露，见 T6-06 */
   review?: string | null
+  cover_path?: string | null
 }
 
 export interface ResourceCreatePayload {
@@ -293,4 +285,54 @@ export interface HealthResponse {
 
 export interface VersionResponse {
   version: string
+}
+
+/* ------------------------------------------------------------------ */
+/* 分享包（/api/share/*）                                              */
+/* ------------------------------------------------------------------ */
+
+/** 导出预览里的单个条目快照 */
+export interface ShareExportSnapshot {
+  share_id: string
+  title: string
+  type: string
+  description: string | null
+  source_review: string | null
+  share_review: string | null
+  tags: { tag_ref: string; name: string; rating: number | null }[]
+  resources: { share_id: string; file_name: string }[]
+}
+
+export interface ShareExportPreview {
+  entries: ShareExportSnapshot[]
+}
+
+/** 单个资源在接收端的匹配情况 */
+export interface ShareResourceMatch {
+  share_id: string
+  /** matched 自动关联 / missing 未找到 / needs_selection 多个候选 / conflict 冲突 */
+  status: string
+  candidate_count: number
+}
+
+export interface ShareImportEntryState {
+  share_id: string
+  /** new 可导入 / conflict 本机已有同 share_id，提交时跳过 */
+  status: string
+  resources: ShareResourceMatch[]
+  tag_conflicts?: { tag_ref: string; name: string; rating: number | null }[]
+}
+
+export interface ShareImportPreview {
+  /** 提交时必须回传，用于确认"预览与提交是同一个包" */
+  package_sha256: string
+  manifest: { entries?: { title?: string }[]; [key: string]: unknown }
+  warnings: string[]
+  entries: ShareImportEntryState[]
+}
+
+export interface ShareImportResult {
+  imported: { share_id: string; title?: string }[]
+  skipped_share_ids: string[]
+  warnings: string[]
 }

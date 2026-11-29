@@ -39,7 +39,7 @@ withDefaults(defineProps<{ rows?: number }>(), { rows: 4 })
 
 .block {
   border-radius: var(--radius-sm);
-  background: linear-gradient(90deg, #eef1f5 25%, #f6f8fa 37%, #eef1f5 63%);
+  background: linear-gradient(90deg, var(--panel-alt) 25%, var(--border) 37%, var(--panel-alt) 63%);
   background-size: 400% 100%;
   animation: shimmer 1.4s ease infinite;
 }

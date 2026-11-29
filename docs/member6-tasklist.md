@@ -47,31 +47,105 @@
 | 编号 | 标题 | 对应接口 | 估点 | 状态 |
 |---|---|---|---|---|
 | T6-01 | `[ui] 按冻结契约重写类型与 API 客户端` | 全部已实现接口 | 2 | ✅ 2026-11-07 |
-| T6-02 | `[ui] 评分控件改为 1 至 10 分` | `PUT /api/entries/{id}/tags/{tag_id}` | 0.5 | 🟡 功能已就位，剩打磨 |
-| T6-03 | `[ui] 条目标签与评分面板` | `GET` / `PUT` / `DELETE /api/entries/{id}/tags` | 2 | ⬜ |
-| T6-04 | `[ui] 条目表单与类型中文映射` | `POST` / `PATCH /api/entries` | 1 | 🟡 映射与表单已就位，编辑功能待补 |
-| T6-05 | `[ui] 资源面板接 availability 与重新检测` | `GET /resources`、`POST /resources/{rid}/recheck`、`DELETE` | 1.5 | 🟡 状态显示已就位，重新检测与解绑待补 |
-| T6-06 | `[ui] 条目整体评价输入框` | `PATCH /api/entries/{id}` 的 `review` | 1 | ⛔ 等成员二 |
-| T6-07 | `[ui] 列表页接真实接口` | `GET /api/entries` | 1.5 | ⛔ 等成员四 |
-| T6-08 | `[ui] 桥接层对齐真实返回值` | JS 桥 | 1 | ⛔ 等成员八 |
+| T6-02 | `[ui] 评分控件改为 1 至 10 分` | `PUT /api/entries/{id}/tags/{tag_id}` | 0.5 | ✅ 2026-11-26 |
+| T6-03 | `[ui] 条目标签与评分面板` | `GET` / `PUT` / `DELETE /api/entries/{id}/tags` | 2 | ✅ 2026-11-26 |
+| T6-04 | `[ui] 条目表单与类型中文映射` | `POST` / `PATCH /api/entries` | 1 | ✅ 2026-11-26 |
+| T6-05 | `[ui] 资源面板接 availability 与重新检测` | `GET /resources`、`POST /resources/{rid}/recheck`、`DELETE` | 1.5 | ✅ 2026-11-26 |
+| T6-06 | `[ui] 条目整体评价输入框` | `PATCH /api/entries/{id}` 的 `review` | 1 | ⛔ 等成员二（后端模型仍无该字段） |
+| T6-07 | `[ui] 列表页接真实接口` | `GET /api/entries` | 1.5 | ✅ 2026-11-26 |
+| T6-08 | `[ui] 桥接层对齐真实返回值` | JS 桥 | 1 | ✅ 2026-11-26 |
 
 > T6-01 完成情况（2026-11-07）：`types/api.ts`、`api/client.ts`、`api/mock.ts`、`bridge/index.ts`
 > 已按冻结契约重写，`components/`、`views/`、`App.vue` 同步改完，构建与 `vue-tsc` 均通过。
 > 认证方式：`vite build` 51 模块通过，`vue-tsc --noEmit` 退出码 0。
 > 顺带完成的部分：`RatingStars.vue` 已由 `RatingScale.vue` 取代（1–10 分）；
 > 类型中文映射抽到 `constants/labels.ts`；错误码文案抽到 `utils/error.ts`。
-> **仍未做**：条目编辑表单、条目上标签的增删（只做了评分编辑）、资源的重新检测与解绑、
-> 列表页真实接口。这些对应 T6-03、T6-04、T6-05、T6-07。
+
+> **Alpha 收口（2026-11-26）**：T6-02～T6-05、T6-07、T6-08 已完成。
+>
+> - **T6-03**：新增 `components/TagPicker.vue`（按分类分组、支持名字搜索、已添加的不再出现）；
+>   详情页「添加标签」走 `PUT .../tags/{tag_id}` 且 `rating=null`（只分类不评分），
+>   每个标签后有「移出」，走 `DELETE .../tags/{tag_id}`，只删关系不动标签定义。
+> - **T6-04**：详情页加「编辑」，可就地改标题/类型/简介，`PATCH /api/entries/{id}` 保存后
+>   通过 `updated` 事件回传给 App，详情标题与列表同步刷新。
+> - **T6-05**：资源行加「重新检测」（`POST /api/resources/{rid}/recheck`，按 `changed` 给出
+>   「状态已更新 / 没有变化」提示）与「解除关联」（`DELETE .../resources/{rid}`，二次确认，
+>   文案写明不删磁盘文件）。
+> - **T6-07**：`USE_MOCK` 已置为 `false`，列表页走真实 `GET /api/entries`；参数核对一致
+>   （`type` 可重复、`tag_id` 可重复、`tag_mode`、`rating_min/max`、`sort`、`page/page_size`）。
+> - **T6-08**：`desktop/launcher.py` 已挂 `js_api`（PR #49），前端桥按后端真实的 6 个方法收敛，
+>   删除了已不存在的 `confirmOpenExecutable`（可执行文件确认改由后端原生对话框完成）。
+>
+> 认证方式：`vue-tsc --noEmit` 退出码 0；`vite build` 54 模块通过；另用后端 `.venv` 跑了一轮
+> 18 项接口串联验证（建分类→建标签→建条目→列表检索筛选排序→标签评分→资源关联/检测/解绑
+> →编辑→移出库），全部通过。
+>
+> **唯一未完成**：T6-06 整体评价输入框。`domain/entry.py` 的 `EntryCreate`/`EntryUpdate`/
+> `EntryRead` 至今没有 `review` 字段，`tag-rating-contract.md` §8 也把「在 Entry 模型、创建/修改
+> 请求和响应中加入 review」列为成员二的事项。前端已把该字段留成可选，等后端补齐即可接上。
 
 ### Alpha 二阶段（0.2.0）
 
 | 编号 | 标题 | 对应接口 | 估点 | 状态 |
 |---|---|---|---|---|
-| T6-09 | `[ui] 标签分类与标签管理界面` | `GET`/`POST`/`PATCH`/`DELETE /api/tag-categories`、`/api/tags` | 2 | ⬜ |
-| T6-10 | `[ui] 分享包导出界面` | `POST /api/share/export` | 2 | ⛔ 等成员五 |
-| T6-11 | `[ui] 分享包导入预览页` | `POST /api/share/preview`、`/import` | 2 | ⛔ 等成员五 |
-| T6-12 | `[ui] 设置页：库文件位置与重建索引` | 接口尚未定义 | 1.5 | ⛔ 等接口 |
-| T6-13 | `[ui] 统一控件样式` | 无 | 1 | ⬜ |
+| T6-09 | `[ui] 标签分类与标签管理界面` | `GET`/`POST`/`PATCH`/`DELETE /api/tag-categories`、`/api/tags` | 2 | ✅ 2026-11-29 |
+| T6-10 | `[ui] 分享包导出界面` | `POST /api/share/export/preview`、`POST /api/share/export` | 2 | ✅ 2026-12-01 |
+| T6-11 | `[ui] 分享包导入预览页` | `POST /api/share/import/preview`、`POST /api/share/import` | 2 | ✅ 2026-12-01 |
+| T6-12 | `[ui] 设置页` | 外观/视图：无接口；库位置/索引：接口尚未定义 | 1.5 | 🟡 外观与条目视图已完成，库位置/索引待接口 |
+| T6-13 | `[ui] 统一控件样式` | 无 | 1 | ✅ 2026-11-29 |
+
+> **分享包与条目视图（2026-12-01）**
+>
+> - **条目视图（T6-12 追加项）**：外观设置新增「条目视图：列表 / 图标」，
+>   与主题、密度一起存进 `localStorage`。图标视图新增 `components/EntryTile.vue`
+>   （封面网格 + 两行标题），列表视图仍是 `EntryCard`，两者共用同一份数据与选中状态。
+> - **T6-10 导出**：列表页头部「导出」→ 勾选当前列表里的条目 →（可选）调
+>   `POST /share/export/preview` 先看包里有什么 → `POST /share/export` 拿 `.hbox` 字节并保存。
+> - **T6-11 导入**：头部「导入」→ 选 `.hbox` 文件（`<input type=file>`，浏览器与 WebView2 都可用）
+>   → `POST /share/import/preview` 预览（新增/已存在、资源匹配统计、包内警告）
+>   → 确认后 `POST /share/import` 并回传预览的 `package_sha256`。
+>   导入完成后刷新列表与侧栏标签。
+>
+> 两个上传/下载细节：
+> 1. 导入接口要 `Content-Type: application/octet-stream` + 原始字节，不能用 JSON 客户端，
+>    已在 `client.ts` 里单独写了 `uploadBinary()`。
+> 2. 导出保存用的是 `<a download>` + Blob URL。桥目前没有"把字节写到指定路径"的方法，
+>    所以桌面版会把文件放到系统下载目录，**不能由用户精确选路径**。要改成"选路径再写盘"
+>    需要成员八在 `NativeBridge` 加一个 `save_bytes(path, bytes)`。
+>
+> 标签分类映射暂未做交互：不传 `tag_category`，后端按契约默认放进系统「未分类标签」。
+>
+> 验证：`vue-tsc` 0 错误；`vite build` 通过；SSR 渲染四个组件无异常；
+> 另用两个独立临时库做了**跨机往返**（发送端导出 11 项 + 接收端导入 13 项，24/24 通过），
+> 覆盖：导出快照字段、ZIP 字节与文件名、`package_sha256`、状态 `new`/`conflict`、
+> 导入后评价与标签评分保留、非 octet-stream 被拒、摘要不匹配 409。
+
+> **Alpha 二收口（2026-11-29）**
+>
+> - **T6-12（先做外观）**：新增 `src/appearance.ts` 管理主题与密度，
+>   在 `<html>` 上设置 `data-theme` / `data-density`，颜色全部走 CSS 变量；
+>   `main.ts` 在挂载前 `initAppearance()`，避免首屏闪浅色。
+>   设置页提供：主题（浅色 / 深色 / 跟随系统，system 时监听 `prefers-color-scheme`）、
+>   界面密度（舒适 / 紧凑）、实时预览、版本号。设置持久化在 `localStorage`
+>   （key: `hamsterbox.appearance`），不依赖后端。
+> - **T6-09**：新增 `components/TagManager.vue`，左分类右标签；
+>   分类支持新建（含颜色）、改名改色、删除；标签支持新建、改名、**跨分类移动**、删除；
+>   系统「未分类标签」分类的改名/删除按钮禁用；三类 409（分类非空、标签被引用、系统分类）
+>   都按 `code` 映射成中文提示。
+> - **T6-13**：把散落的硬编码色值（`#a5282c`、`#f3c2c4`、`#fff4d6`、骨架屏渐变等）
+>   全部换成 `--danger-ink` / `--danger-border` / `--warn-soft` / `--panel-alt` 等变量，
+>   深色模式下不再出现"浅色底深色字"的错位；新增 `.panel`、`.segmented`、`.badge` 三个通用类。
+> - **布局调整**：设置页原本挤在 380px 的列表栏里，现改为占满「列表 + 详情」两栏
+>   （`App.vue` 的 `.settings-pane`），标签管理的双栏才有空间。
+>
+> 验证：`vue-tsc --noEmit` 退出码 0；`vite build` 58 模块通过；
+> 用 SSR 在 Node 里分别渲染 `SettingsView`、`EntryDetailView`、`App` 三个组件，均无渲染期异常；
+> 另用后端 `.venv` 跑了 12 项标签接口校验（改名改色、跨分类移动、系统分类 409、
+> 分类非空 409、标签被引用 409、解除引用后可删），全部通过。
+>
+> **仍未做**：T6-10、T6-11 分享包界面——后端 `app/api/` 下没有任何 `share` 路由，
+> `POST /api/share/export`、`/preview`、`/import` 全部不存在，前端无从对接。
+> T6-12 的「库文件位置」「重建索引」同样缺 `/api/settings` 与重建路由，界面已占位并标注「待接口」。
 
 **Alpha 一最小路径**：T6-01 → T6-02 → T6-03 → T6-04 → T6-05 → T6-07。T6-06 和 T6-08 解冻后插入。T6-09 不在 Alpha 一必需范围内——系统"未分类标签"分类和种子分类由后端预置，没有管理界面也能打标签。
 
