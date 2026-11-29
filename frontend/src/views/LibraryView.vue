@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 
-import { createEntry, listEntries } from '../api/client'
+import {
+  clearSearchHistory,
+  createEntry,
+  getSearchHistory,
+  listEntries,
+  recordSearchHistory,
+} from '../api/client'
 import { USE_MOCK } from '../config'
 import { ENTRY_TYPE_OPTIONS } from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
@@ -35,6 +41,9 @@ const emit = defineEmits<{
 const keyword = ref('')
 const appliedKeyword = ref('')
 const sort = ref<SortKey>('updated_desc')
+const selectedTypes = ref<EntryType[]>([])
+const ratingMin = ref<number | null>(null)
+const history = ref<string[]>([])
 const entries = ref<Entry[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -45,7 +54,11 @@ const activeTags = computed(() =>
 )
 
 const isFiltered = computed(
-  () => appliedKeyword.value !== '' || props.selectedTagIds.length > 0,
+  () =>
+    appliedKeyword.value !== '' ||
+    props.selectedTagIds.length > 0 ||
+    selectedTypes.value.length > 0 ||
+    ratingMin.value !== null,
 )
 
 /* ---- 拉列表 ---- */
@@ -56,7 +69,9 @@ async function load() {
   try {
     const page = await listEntries({
       q: appliedKeyword.value || undefined,
+      type: selectedTypes.value.length > 0 ? selectedTypes.value : undefined,
       tag_id: props.selectedTagIds.length > 0 ? props.selectedTagIds : undefined,
+      rating_min: ratingMin.value ?? undefined,
       sort: sort.value,
       page: 1,
       page_size: 50,
@@ -84,14 +99,42 @@ watch(keyword, (value) => {
 })
 
 watch(
-  [appliedKeyword, sort, () => props.selectedTagIds.join(','), () => props.refreshToken],
+  [
+    appliedKeyword,
+    sort,
+    () => props.selectedTagIds.join(','),
+    () => selectedTypes.value.join(','),
+    ratingMin,
+    () => props.refreshToken,
+  ],
   () => {
     void load()
   },
 )
 
-onMounted(() => {
+/* 停止输入后把关键词记入搜索历史 */
+watch(appliedKeyword, (value) => {
+  if (!value) {
+    return
+  }
+  void recordSearchHistory(value).then((items) => {
+    history.value = items
+  })
+})
+
+function pickHistory(value: string) {
+  keyword.value = value
+  appliedKeyword.value = value
+}
+
+async function clearHistory() {
+  await clearSearchHistory()
+  history.value = []
+}
+
+onMounted(async () => {
   void load()
+  history.value = await getSearchHistory()
 })
 
 /* ---- 新建条目 ---- */
@@ -167,8 +210,15 @@ async function submitForm() {
       :keyword="keyword"
       :sort="sort"
       :active-tags="activeTags"
+      :types="selectedTypes"
+      :rating-min="ratingMin"
+      :history="history"
       @update:keyword="keyword = $event"
       @update:sort="sort = $event"
+      @update:types="selectedTypes = $event"
+      @update:rating-min="ratingMin = $event"
+      @pick-history="pickHistory"
+      @clear-history="clearHistory"
       @remove-tag="emit('remove-tag', $event)"
     />
 

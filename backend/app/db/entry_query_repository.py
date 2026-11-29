@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.models import EntryModel, EntryTagModel
 from app.db.records import EntryQueryRow
 
-SORTS = ("updated_desc", "title_asc", "rating_desc")
+SORTS = ("updated_desc", "created_desc", "title_asc", "rating_desc")
 _ESCAPE = "\\"
 
 
@@ -145,6 +145,9 @@ class SqliteEntryQueryRepository:
 
     @staticmethod
     def _order_by(sort: str) -> list:
+        if sort == "created_desc":
+            return [EntryModel.created_at.desc(), EntryModel.id.desc()]
+
         if sort == "title_asc":
             return [func.lower(EntryModel.title).asc(), EntryModel.id.asc()]
 

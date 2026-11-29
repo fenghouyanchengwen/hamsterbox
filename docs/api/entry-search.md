@@ -2,11 +2,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 用途 | 定义 `GET /api/entries` 的查询参数、筛选语义、排序白名单与分页响应 |
+| 用途 | 定义 `GET /api/entries` 的查询参数、筛选语义、排序白名单与分页响应，以及搜索历史接口 |
 | 负责人 | 成员四：检索与展示 |
-| 状态 | 已实现，待成员二确认字段归属 |
-| 最后更新 | 2026-11-09 |
-| 关联 Issue | #11 |
+| 状态 | 已实现 |
+| 最后更新 | 2026-11-29 |
+| 关联 Issue | #61 |
 
 ## 1. 范围
 
@@ -47,6 +47,7 @@ GET /api/entries?q=塞尔&tag_id=3&tag_id=5&tag_mode=and&sort=rating_desc&page=1
 | `sort` | 主排序 | 次级排序 |
 |---|---|---|
 | `updated_desc` | `updated_at` 降序 | `id` 降序 |
+| `created_desc` | `created_at` 降序 | `id` 降序 |
 | `title_asc` | `lower(title)` 升序 | `id` 升序 |
 | `rating_desc` | 所有已评分标签的平均分降序，无评分排最后 | `updated_at` 降序、`id` 降序 |
 
@@ -102,7 +103,25 @@ GET /api/entries?q=塞尔&tag_id=3&tag_id=5&tag_mode=and&sort=rating_desc&page=1
 
 结论：一阶段与二阶段的规模目标（一千条、一万条）不需要 FTS5。SQLite FTS5 的 `unicode61` 分词器不切分中文，`trigram` 要求查询不少于三个字符，两者都不适合当前的中文短片段检索。十万条目阶段再评估倒排索引或 trigram。
 
-## 7. 待确认事项
+## 7. 搜索历史
+
+搜索历史保存在本机数据库的应用设置键 `search.history`，值为 JSON 数组，最新在前，最多 10 条。重复关键词会被移到最前，不产生重复项。
+
+| 方法 | 路径 | 用途 | 响应 |
+|---|---|---|---|
+| GET | `/api/search-history` | 读取历史 | 200，`{"items": ["塞尔达", "Hades"]}` |
+| POST | `/api/search-history` | 记录一次关键词 | 201，返回更新后的历史 |
+| DELETE | `/api/search-history` | 清空历史 | 204，无响应体 |
+
+记录请求体：
+
+```json
+{"q": "塞尔达"}
+```
+
+关键词去空白后为空时返回 422。前端在用户停止输入后调用记录接口，避免每次按键都写库。
+
+## 8. 待确认事项
 
 1. 评分区间按 1 至 10 校验，与 `docs/tag-rating-contract.md` 一致；课程文档与分工文档中的 1 至 5 分需统一修正。
 2. `GET /api/entries` 在 `backend/app/api/README.md` 中标注为成员二与成员四共同负责，本实现按「成员二负责单条字段与写入，成员四负责查询参数、筛选、排序、分页与 `tag_ids` 聚合」切分。

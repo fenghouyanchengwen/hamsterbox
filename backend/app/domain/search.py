@@ -10,6 +10,7 @@ from app.domain.entry import EntryType
 
 class SortKey(str, Enum):
     UPDATED_DESC = "updated_desc"
+    CREATED_DESC = "created_desc"
     TITLE_ASC = "title_asc"
     RATING_DESC = "rating_desc"
 
@@ -58,3 +59,19 @@ class EntryPage(BaseModel):
     total: int = 0
     page: int = 1
     page_size: int = 50
+
+
+class SearchHistoryRead(BaseModel):
+    items: list[str] = Field(default_factory=list)
+
+
+class SearchHistoryCreate(BaseModel):
+    q: str = Field(min_length=1, max_length=200)
+
+    @field_validator("q")
+    @classmethod
+    def strip_query(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("关键词不能为空")
+        return value

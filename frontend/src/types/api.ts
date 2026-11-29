@@ -37,7 +37,7 @@ export type LifecycleState = 'library' | 'temporary'
 export type ResourceAvailability = 'present' | 'missing'
 
 /** 排序方式，对应 GET /api/entries 的 sort 参数。 */
-export type SortKey = 'updated_desc' | 'title_asc' | 'rating_desc'
+export type SortKey = 'updated_desc' | 'created_desc' | 'title_asc' | 'rating_desc'
 
 /** 多标签匹配方式，对应 tag_mode 参数。 */
 export type TagMode = 'and' | 'or'

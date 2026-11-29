@@ -36,6 +36,7 @@ export const AVAILABILITY_LABELS: Record<ResourceAvailability, string> = {
 /** 排序方式的中文名 */
 export const SORT_LABELS: Record<SortKey, string> = {
   updated_desc: '最近更新',
+  created_desc: '最近创建',
   title_asc: '标题',
   rating_desc: '评分',
 }
