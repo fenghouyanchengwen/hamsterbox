@@ -11,6 +11,7 @@ from app.adapters.builtin.ebook import EbookAdapter
 from app.adapters.builtin.video import VideoAdapter
 from app.adapters.enums import EntryType
 
+
 def test_built_in_registry_routes_alpha2_file_types() -> None:
     registry = build_registry()
 

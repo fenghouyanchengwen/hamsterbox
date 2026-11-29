@@ -4,7 +4,6 @@ import pytest
 # 如果你改成了 enums.py
 from app.adapters.enums import EntryType
 from app.adapters.registry import TypeRegistry
-from app.adapters.builtin.fallback import FallbackAdapter
 
 
 # ==========================================
@@ -111,17 +110,17 @@ def test_register_empty_extensions(registry: TypeRegistry):
         registry.register(EmptyAdapter())
 
 
-def test_register_same_class_across_extensions_is_allowed(registry: TypeRegistry):
-    """Beta 1 起：同一类适配器允许注册多次，只按扩展名判冲突。
+def test_register_same_adapter_class_with_distinct_extensions(registry: TypeRegistry):
+    """同一适配器类可服务不同扩展名。"""
+    image = MockImageAdapter()
+    webp = MockImageAdapter()
+    webp.extensions = (".webp",)
 
-    兜底适配器本来就是一类多实例（game / model / other 各一个），
-    按类判重会把合法用法判成错误。
-    """
-    registry.register(FallbackAdapter(EntryType.GAME, extensions=(".exe", ".lnk")))
-    registry.register(FallbackAdapter(EntryType.MODEL, extensions=(".glb", ".gltf")))
+    registry.register(image)
+    registry.register(webp)
 
-    assert len(registry.adapters()) == 2
-    assert isinstance(registry.for_extension(".glb"), FallbackAdapter)
+    assert registry.for_extension(".jpg") is image
+    assert registry.for_extension(".WEBP") is webp
 
 
 def test_register_extension_conflict(populated_registry: TypeRegistry):
