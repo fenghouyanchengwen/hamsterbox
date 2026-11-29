@@ -2,11 +2,15 @@
  * 全局样式与设计变量。
  *
  * 规则：
- * - 颜色、圆角、间距统一从这里取，组件里不要写死色值
+ * - 颜色、圆角、间距统一从这里取，组件里不要写死色值（否则深色模式会花）
  * - 组件样式写在自己的 <style scoped> 里
+ *
+ * 主题由 appearance.ts 控制：它会在 <html> 上设置
+ *   data-theme="light" | "dark"   与   data-density="comfortable" | "compact"
  */
 
 :root {
+  /* 浅色 */
   --bg: #f7f8fa;
   --panel: #ffffff;
   --panel-alt: #fbfcfe;
@@ -18,16 +22,32 @@
   --text-faint: #8a95a6;
 
   --accent: #5b8ff9;
+  --accent-strong: #4a7ee8;
   --accent-soft: #eef3ff;
+
   --danger: #e5484d;
   --danger-soft: #fdeeee;
+  --danger-ink: #a5282c;
+  --danger-border: #f3c2c4;
+
   --success: #2f9e44;
+  --success-soft: #eaf7ee;
+  --success-ink: #1f6b33;
+  --success-border: #c7e6cf;
+
   --warn: #f6bd16;
+  --warn-soft: #fff4d6;
+  --warn-ink: #7a5300;
 
   --radius: 10px;
   --radius-sm: 6px;
   --gap: 16px;
   --gap-sm: 8px;
+
+  /* 密度相关：compact 会覆盖这几个值 */
+  --control-pad-y: 6px;
+  --control-pad-x: 14px;
+  --row-gap: 10px;
 
   --sidebar-width: 216px;
   --list-width: 380px;
@@ -37,6 +57,49 @@
   font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.6;
+}
+
+/* 深色主题：只覆盖颜色，布局变量沿用 */
+:root[data-theme="dark"] {
+  --bg: #14161a;
+  --panel: #1b1e24;
+  --panel-alt: #22262e;
+  --border: #2c313a;
+  --border-strong: #3b414c;
+
+  --text: #e6e8ec;
+  --text-dim: #a3acbb;
+  --text-faint: #7c8595;
+
+  --accent: #7aa6ff;
+  --accent-strong: #6798ff;
+  --accent-soft: #1e2a44;
+
+  --danger: #ff6b6f;
+  --danger-soft: #2f1d20;
+  --danger-ink: #ffb3b5;
+  --danger-border: #52302f;
+
+  --success: #4ade80;
+  --success-soft: #16301f;
+  --success-ink: #9ce8b4;
+  --success-border: #24452f;
+
+  --warn: #f6c445;
+  --warn-soft: #3a2f14;
+  --warn-ink: #f3d68a;
+}
+
+/* 紧凑密度：缩小圆角、间距与控制件内边距 */
+:root[data-density="compact"] {
+  --radius: 8px;
+  --radius-sm: 5px;
+  --gap: 10px;
+  --gap-sm: 6px;
+  --control-pad-y: 4px;
+  --control-pad-x: 10px;
+  --row-gap: 7px;
+  font-size: 13.5px;
 }
 
 * {
@@ -52,6 +115,8 @@ body,
 
 body {
   overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
 }
 
 h1,
@@ -83,7 +148,7 @@ textarea {
 /* ---- 通用控件 ---- */
 
 .btn {
-  padding: 6px 14px;
+  padding: var(--control-pad-y) var(--control-pad-x);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--panel);
@@ -108,18 +173,17 @@ textarea {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #4a7ee8;
-  border-color: #4a7ee8;
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 
 .btn-danger {
   color: var(--danger);
-  border-color: #f3c2c4;
+  border-color: var(--danger-border);
   background: var(--danger-soft);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: #fbe0e1;
   border-color: var(--danger);
 }
 
@@ -136,15 +200,17 @@ textarea {
 
 .field {
   width: 100%;
-  padding: 7px 10px;
+  padding: 6px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--panel);
+  color: var(--text);
   outline: none;
 }
 
 .field:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .muted {
@@ -154,4 +220,73 @@ textarea {
 .faint {
   color: var(--text-faint);
   font-size: 12px;
+}
+
+/* ---------- 通用面板与列表（设置页、标签管理共用） ---------- */
+
+.panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.panel-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+}
+
+.badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel-alt);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+/* 分段选择器：主题、密度这类少量互斥选项 */
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-alt);
+}
+
+.segmented-item {
+  padding: 5px 14px;
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.segmented-item:hover {
+  color: var(--text);
+}
+
+.segmented-item.active {
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
 }

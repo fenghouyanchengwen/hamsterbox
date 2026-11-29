@@ -35,11 +35,12 @@ const emit = defineEmits<{
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid #f3c2c4;
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
-  color: #a5282c;
+  color: var(--danger-ink);
   font-size: 13px;
+  white-space: pre-line;
 }
 
 .mark {
@@ -61,6 +62,6 @@ const emit = defineEmits<{
 }
 
 .retry {
-  color: #a5282c;
+  color: var(--danger-ink);
 }
 </style>
