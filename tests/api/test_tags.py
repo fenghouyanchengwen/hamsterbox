@@ -287,3 +287,106 @@ def test_rating_missing_tag_returns_404(client: TestClient) -> None:
 
     assert response.status_code == 404
     assert response.json()["code"] == "TAG_NOT_FOUND"
+
+
+def test_category_list_exposes_tag_count(client: TestClient) -> None:
+    first = create_category(client, "数量一")
+    second = create_category(client, "数量二")
+    client.post("/api/tags", json={"category_id": first, "name": "动作"})
+    client.post("/api/tags", json={"category_id": first, "name": "冒险"})
+    client.post("/api/tags", json={"category_id": second, "name": "沉浸"})
+
+    categories = {item["id"]: item for item in client.get("/api/tag-categories").json()}
+
+    assert categories[first]["tag_count"] == 2
+    assert categories[second]["tag_count"] == 1
+    assert next(
+        item for item in categories.values() if item["system_key"] == "uncategorized"
+    )["tag_count"] == 0
+
+
+def test_batch_move_reports_per_item_results(client: TestClient) -> None:
+    source = create_category(client, "来源")
+    target = create_category(client, "目标")
+    already_there = client.post(
+        "/api/tags", json={"category_id": target, "name": "动作"}
+    ).json()["id"]
+    conflicting = client.post(
+        "/api/tags", json={"category_id": source, "name": "动作"}
+    ).json()["id"]
+    movable = client.post(
+        "/api/tags", json={"category_id": source, "name": "冒险"}
+    ).json()["id"]
+
+    response = client.post(
+        "/api/tags/batch/move",
+        json={
+            "tag_ids": [already_there, conflicting, movable, 999],
+            "category_id": target,
+        },
+    )
+
+    assert response.status_code == 200
+    results = {item["tag_id"]: item for item in response.json()}
+    assert results[already_there]["ok"] is True
+    assert results[conflicting]["ok"] is False
+    assert results[conflicting]["code"] == "TAG_NAME_DUPLICATED"
+    assert results[movable]["ok"] is True
+    assert results[999]["code"] == "TAG_NOT_FOUND"
+
+    tags = {item["id"]: item for item in client.get("/api/tags").json()}
+    assert tags[movable]["category_id"] == target
+    assert tags[conflicting]["category_id"] == source
+
+
+def test_batch_move_unknown_category_returns_404(client: TestClient) -> None:
+    category_id = create_category(client, "分类")
+    tag_id = client.post(
+        "/api/tags", json={"category_id": category_id, "name": "动作"}
+    ).json()["id"]
+
+    response = client.post(
+        "/api/tags/batch/move",
+        json={"tag_ids": [tag_id], "category_id": 999},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "TAG_CATEGORY_NOT_FOUND"
+
+
+def test_batch_delete_skips_tags_in_use(client: TestClient) -> None:
+    category_id = create_category(client, "分类")
+    used = client.post(
+        "/api/tags", json={"category_id": category_id, "name": "在用"}
+    ).json()["id"]
+    unused = client.post(
+        "/api/tags", json={"category_id": category_id, "name": "闲置"}
+    ).json()["id"]
+    entry = client.post("/api/entries", json={"title": "示例条目", "type": "game"})
+    assert entry.status_code == 201
+    linked = client.put(
+        f"/api/entries/{entry.json()['id']}/tags/{used}",
+        json={"rating": 8},
+    )
+    assert linked.status_code == 200
+
+    response = client.post(
+        "/api/tags/batch/delete",
+        json={"tag_ids": [used, unused, 999]},
+    )
+
+    assert response.status_code == 200
+    results = {item["tag_id"]: item for item in response.json()}
+    assert results[used]["code"] == "TAG_IN_USE"
+    assert results[unused]["ok"] is True
+    assert results[999]["code"] == "TAG_NOT_FOUND"
+
+    remaining = {item["id"] for item in client.get("/api/tags").json()}
+    assert used in remaining
+    assert unused not in remaining
+
+
+def test_batch_operations_reject_empty_ids(client: TestClient) -> None:
+    response = client.post("/api/tags/batch/delete", json={"tag_ids": []})
+
+    assert response.status_code == 422

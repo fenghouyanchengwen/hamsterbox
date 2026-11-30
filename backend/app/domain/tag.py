@@ -56,6 +56,24 @@ class EntryTagUpsert(BaseModel):
     rating: StrictInt | None = Field(default=None, ge=1, le=10)
 
 
+class TagBatchMove(BaseModel):
+    tag_ids: list[int] = Field(min_length=1)
+    category_id: int = Field(gt=0)
+
+
+class TagBatchDelete(BaseModel):
+    tag_ids: list[int] = Field(min_length=1)
+
+
+class TagBatchItemResult(BaseModel):
+    """批量操作的逐项结果：部分成功时整体仍返回 200。"""
+
+    tag_id: int
+    ok: bool
+    code: str | None = None
+    message: str | None = None
+
+
 class TagCategoryRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -64,6 +82,7 @@ class TagCategoryRead(BaseModel):
     color: str | None
     sort_order: int
     system_key: str | None
+    tag_count: int = 0
     created_at: datetime
     updated_at: datetime
 

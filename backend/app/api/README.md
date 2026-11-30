@@ -106,7 +106,7 @@
 }
 ```
 
-分类和颜色只保存在本机。系统必须保留不可删除的“未分类标签”分类。
+分类和颜色只保存在本机。系统必须保留不可删除的“未分类标签”分类。`GET /api/tag-categories` 的每个分类额外返回只读字段 `tag_count`（该分类下标签数量）。
 
 ## 标签
 
@@ -116,6 +116,10 @@
 | POST | `/api/tags` | 在分类中新建标签 | 成员三 |
 | PATCH | `/api/tags/{tag_id}` | 修改标签名称或所属分类 | 成员三 |
 | DELETE | `/api/tags/{tag_id}` | 删除标签；仍被引用时返回 409 | 成员三 |
+| POST | `/api/tags/batch/move` | 批量移动标签到目标分类 | 成员三 |
+| POST | `/api/tags/batch/delete` | 批量删除未被使用的标签 | 成员三 |
+
+批量接口逐项执行、部分成功：整体返回 `200`，响应为 `[{tag_id, ok, code?, message?}]`；目标分类不存在时批量移动返回 `404 TAG_CATEGORY_NOT_FOUND`，被条目占用的标签在删除结果中返回 `TAG_IN_USE`。
 
 创建与修改请求体：
 

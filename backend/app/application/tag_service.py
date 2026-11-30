@@ -13,6 +13,9 @@ from app.application.ports import (
     TagRepository,
 )
 from app.domain.tag import (
+    TagBatchDelete,
+    TagBatchItemResult,
+    TagBatchMove,
     TagCategoryCreate,
     TagCategoryRead,
     TagCategoryUpdate,
@@ -36,9 +39,14 @@ class TagService:
 
     def list_categories(self) -> list[TagCategoryRead]:
         return [
-            TagCategoryRead.model_validate(item)
+            self._to_category_read(item)
             for item in self.category_repository.list_all()
         ]
+
+    def _to_category_read(self, record) -> TagCategoryRead:
+        read = TagCategoryRead.model_validate(record)
+        read.tag_count = self.category_repository.count_tags(record.id)
+        return read
 
     def create_category(
         self,
@@ -52,7 +60,7 @@ class TagService:
             color=payload.color,
             sort_order=payload.sort_order,
         )
-        return TagCategoryRead.model_validate(created)
+        return self._to_category_read(created)
 
     def update_category(
         self,
@@ -72,7 +80,7 @@ class TagService:
         updated = self.category_repository.update(category_id, values)
         if updated is None:
             raise TagCategoryNotFoundError(f"标签分类 {category_id} 不存在")
-        return TagCategoryRead.model_validate(updated)
+        return self._to_category_read(updated)
 
     def delete_category(self, category_id: int) -> None:
         current = self._require_category(category_id)
@@ -124,6 +132,79 @@ class TagService:
             raise TagInUseError("标签仍被条目使用")
         if not self.tag_repository.delete(tag_id):
             raise TagNotFoundError(f"标签 {tag_id} 不存在")
+
+    def batch_move(self, payload: TagBatchMove) -> list[TagBatchItemResult]:
+        """批量移动标签到目标分类；逐项执行，部分失败不影响其他项。"""
+        self._require_category(payload.category_id)
+        results: list[TagBatchItemResult] = []
+        for tag_id in payload.tag_ids:
+            tag = self.tag_repository.get(tag_id)
+            if tag is None:
+                results.append(
+                    TagBatchItemResult(
+                        tag_id=tag_id, ok=False, code="TAG_NOT_FOUND", message="标签不存在"
+                    )
+                )
+                continue
+
+            duplicate = self.tag_repository.find(payload.category_id, tag.name)
+            if duplicate is not None and duplicate.id != tag_id:
+                results.append(
+                    TagBatchItemResult(
+                        tag_id=tag_id,
+                        ok=False,
+                        code="TAG_NAME_DUPLICATED",
+                        message="目标分类中已存在同名标签",
+                    )
+                )
+                continue
+
+            updated = self.tag_repository.update(
+                tag_id, {"category_id": payload.category_id}
+            )
+            if updated is None:
+                results.append(
+                    TagBatchItemResult(
+                        tag_id=tag_id, ok=False, code="TAG_NOT_FOUND", message="标签不存在"
+                    )
+                )
+            else:
+                results.append(TagBatchItemResult(tag_id=tag_id, ok=True))
+        return results
+
+    def batch_delete(self, payload: TagBatchDelete) -> list[TagBatchItemResult]:
+        """批量删除未被使用的标签；逐项执行，被占用或不存在时返回对应错误码。"""
+        results: list[TagBatchItemResult] = []
+        for tag_id in payload.tag_ids:
+            tag = self.tag_repository.get(tag_id)
+            if tag is None:
+                results.append(
+                    TagBatchItemResult(
+                        tag_id=tag_id, ok=False, code="TAG_NOT_FOUND", message="标签不存在"
+                    )
+                )
+                continue
+
+            if self.entry_tag_repository.count_by_tag(tag_id) > 0:
+                results.append(
+                    TagBatchItemResult(
+                        tag_id=tag_id,
+                        ok=False,
+                        code="TAG_IN_USE",
+                        message="标签仍被条目使用",
+                    )
+                )
+                continue
+
+            if not self.tag_repository.delete(tag_id):
+                results.append(
+                    TagBatchItemResult(
+                        tag_id=tag_id, ok=False, code="TAG_NOT_FOUND", message="标签不存在"
+                    )
+                )
+            else:
+                results.append(TagBatchItemResult(tag_id=tag_id, ok=True))
+        return results
 
     def _require_category(self, category_id: int):
         category = self.category_repository.get(category_id)
