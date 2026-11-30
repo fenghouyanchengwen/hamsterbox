@@ -9,7 +9,7 @@ from uuid import UUID
 
 from app.application.errors import CodedApplicationError
 from app.application.share_export import ShareExportError, fingerprint_file
-from app.application.share_preview import preview_share_package
+from app.application.share_preview import preview_share_package, preview_tag_color_groups
 from app.db.share_import_repository import ShareImportRepository
 from app.db.records import normalize_tag_name
 
@@ -135,6 +135,7 @@ def preview_import(repository: ShareImportRepository, data: bytes, assignments: 
         "package_sha256": sha256(data).hexdigest(),
         "manifest": package.manifest,
         "warnings": package.warnings,
+        "tag_color_groups": preview_tag_color_groups(package.manifest),
         "entries": [
             {
                 "share_id": entry["share_id"],

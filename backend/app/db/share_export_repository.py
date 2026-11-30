@@ -8,7 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from app.db.models import AppSettingModel, EntryModel, EntryTagModel, ResourceModel, TagModel
+from app.db.models import (
+    AppSettingModel,
+    EntryModel,
+    EntryTagModel,
+    ResourceModel,
+    TagCategoryModel,
+    TagModel,
+)
 
 
 @dataclass(frozen=True)
@@ -26,6 +33,7 @@ class ExportTag:
     local_id: int
     name: str
     rating: int | None
+    category_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,8 +80,9 @@ class ShareExportRepository:
             select(ResourceModel).where(ResourceModel.entry_id == entry_id).order_by(ResourceModel.id)
         ).all()
         rows = self.session.execute(
-            select(TagModel, EntryTagModel.rating)
+            select(TagModel, TagCategoryModel.name, EntryTagModel.rating)
             .join(EntryTagModel, EntryTagModel.tag_id == TagModel.id)
+            .join(TagCategoryModel, TagCategoryModel.id == TagModel.category_id)
             .where(EntryTagModel.entry_id == entry_id)
             .order_by(TagModel.id)
         ).all()
@@ -85,5 +94,8 @@ class ShareExportRepository:
                 ExportResource(r.share_id, r.path, r.file_name, r.extension, r.size_bytes, r.sha256)
                 for r in resources
             ),
-            tags=tuple(ExportTag(tag.id, tag.name, rating) for tag, rating in rows),
+            tags=tuple(
+                ExportTag(tag.id, tag.name, rating, category_name)
+                for tag, category_name, rating in rows
+            ),
         )

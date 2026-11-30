@@ -32,7 +32,8 @@
       "tags": [
         {
           "tag_ref": "af98d02a-2016-4efd-ad47-2f74a75dab0f",
-          "name": "剧情"
+          "name": "剧情",
+          "category_ref": "玩法"
         }
       ],
       "entry_tags": [

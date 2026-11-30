@@ -39,6 +39,24 @@ def test_rating_boundaries(validator, manifest, rating, valid):
     assert validator.is_valid(manifest) is valid
 
 
+def test_category_ref_is_optional_and_local_category_fields_stay_out(validator, manifest):
+    tag = manifest["entries"][0]["tags"][0]
+    tag.pop("category_ref", None)
+    assert validator.is_valid(manifest)
+    tag["category_ref"] = "玩法"
+    assert validator.is_valid(manifest)
+    tag["category_ref"] = ""
+    assert not validator.is_valid(manifest)
+    tag["category_ref"] = "a" * 33
+    assert not validator.is_valid(manifest)
+    tag["category_ref"] = "玩法"
+    tag["category_id"] = 1
+    assert not validator.is_valid(manifest)
+    tag.pop("category_id")
+    tag["system_key"] = "uncategorized"
+    assert not validator.is_valid(manifest)
+
+
 @pytest.mark.parametrize("change", ["type", "review_mode", "tag_color", "tag_id", "tag_review"])
 def test_rejects_conflicts_with_frozen_contract(validator, manifest, change):
     entry = deepcopy(manifest["entries"][0])

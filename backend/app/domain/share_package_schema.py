@@ -117,6 +117,12 @@ SHARE_PACKAGE_V1_SCHEMA = json.loads(r"""
           "type": "string",
           "minLength": 1,
           "maxLength": 32
+        },
+        "category_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "发送方分类名称。可选。不含颜色、分类主键或 system_key。"
         }
       }
     },

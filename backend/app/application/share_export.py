@@ -67,6 +67,15 @@ def _resource_snapshot(resource: ExportResource) -> dict:
     }
 
 
+def _tag_snapshot(tag, ref: str) -> dict:
+    """写入分类名称供预览分组。没有分类时省略，颜色和主键不进入分享包。"""
+    item = {"tag_ref": ref, "name": tag.name}
+    category = (tag.category_name or "").strip()
+    if category:
+        item["category_ref"] = category
+    return item
+
+
 def snapshot_share_entries(repository: ShareExportRepository, entry_ids: list[int]) -> list[dict]:
     if not entry_ids or any(type(item) is not int or item <= 0 for item in entry_ids):
         raise ShareExportError("请选择至少一个有效条目")
@@ -84,7 +93,7 @@ def snapshot_share_entries(repository: ShareExportRepository, entry_ids: list[in
             if tag.local_id not in refs:
                 refs[tag.local_id] = str(uuid4())
             ref = refs[tag.local_id]
-            tags.append({"tag_ref": ref, "name": tag.name})
+            tags.append(_tag_snapshot(tag, ref))
             relationships.append({"tag_ref": ref, "rating": tag.rating})
         entries.append({
             "share_id": entry.share_id, "title": entry.title, "type": entry.type,
