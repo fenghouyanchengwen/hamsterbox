@@ -3,6 +3,9 @@ from fastapi import APIRouter, Depends, Response
 from app.api.dependencies import get_tag_service
 from app.application.tag_service import TagService
 from app.domain.tag import (
+    TagBatchDelete,
+    TagBatchItemResult,
+    TagBatchMove,
     TagCategoryCreate,
     TagCategoryRead,
     TagCategoryUpdate,
@@ -63,6 +66,22 @@ def create_tag(
     service: TagService = Depends(get_tag_service),
 ) -> TagRead:
     return service.create_tag(payload)
+
+
+@tag_router.post("/batch/move", response_model=list[TagBatchItemResult])
+def batch_move_tags(
+    payload: TagBatchMove,
+    service: TagService = Depends(get_tag_service),
+) -> list[TagBatchItemResult]:
+    return service.batch_move(payload)
+
+
+@tag_router.post("/batch/delete", response_model=list[TagBatchItemResult])
+def batch_delete_tags(
+    payload: TagBatchDelete,
+    service: TagService = Depends(get_tag_service),
+) -> list[TagBatchItemResult]:
+    return service.batch_delete(payload)
 
 
 @tag_router.patch("/{tag_id}", response_model=TagRead)

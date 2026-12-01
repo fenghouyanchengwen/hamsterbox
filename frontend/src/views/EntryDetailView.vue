@@ -4,17 +4,29 @@ import { computed, ref, watch } from 'vue'
 import {
   createResource,
   deleteEntry,
+  deleteResource,
   getEntry,
   listEntryTags,
+  recheckResource,
+  removeEntryTag,
+  updateEntry,
   upsertEntryTag,
 } from '../api/client'
 import { openResource, pickFiles } from '../bridge'
-import { AVAILABILITY_LABELS, entryTypeLabel } from '../constants/labels'
+import { AVAILABILITY_LABELS, ENTRY_TYPE_OPTIONS, entryTypeLabel } from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import RatingScale from '../components/RatingScale.vue'
 import TagChip from '../components/TagChip.vue'
-import type { Entry, EntryTag, Resource, TagCategory } from '../types/api'
+import TagPicker from '../components/TagPicker.vue'
+import type {
+  Entry,
+  EntryTag,
+  EntryType,
+  Resource,
+  TagCategory,
+  TagRef,
+} from '../types/api'
 import { describeApiError } from '../utils/error'
 import { formatBytes, formatDateTime } from '../utils/format'
 
@@ -25,26 +37,36 @@ import { formatBytes, formatDateTime } from '../utils/format'
  * - GET /api/entries/{id}           → 条目详情，响应里已带 resources
  * - GET /api/entries/{id}/tags      → 标签与评分
  * 两个请求并行发出，避免串行等待。
+ *
+ * 所有写操作都走"先请求、成功后改本地状态"，失败时保留原状并显示错误，
+ * 避免乐观更新在 409/422 时把界面改成与后端不一致的样子。
  */
 const props = defineProps<{
   entry: Entry
   /** 标签分类，用于给标签胶囊取颜色（Tag 自身没有颜色） */
   categories: TagCategory[]
+  /** 全量标签（带分类颜色），"添加标签"面板用 */
+  tagRefs: TagRef[]
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'removed'): void
+  /** 条目被编辑后通知上层刷新列表与标题 */
+  (e: 'updated', entry: Entry): void
 }>()
 
 const resources = ref<Resource[]>([])
 const entryTags = ref<EntryTag[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
+const infoMessage = ref('')
 const confirmRemove = ref(false)
 const busy = ref(false)
 
 const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+
+const usedTagIds = computed(() => entryTags.value.map((item) => item.tag_id))
 
 /** 分类 id → 颜色，标签胶囊渲染用 */
 const categoryColors = computed(() => {
@@ -80,16 +102,67 @@ async function loadAll() {
   }
 }
 
-watch(
-  () => props.entry.id,
-  () => {
-    confirmRemove.value = false
-    void loadAll()
-  },
-  { immediate: true },
-)
+/* 注意：监听必须放在所有 ref 声明之后。
+ * watch 的 immediate 会在 setup 阶段同步执行回调，若回调里访问了尚未初始化的
+ * const ref，会抛 ReferenceError（暂时性死区），组件 mount 失败 —— 详情栏会变成空白。 */
 
-/* ---- 评分 ---- */
+/* ---- 编辑条目 ---- */
+
+const editing = ref(false)
+const editTitle = ref('')
+const editType = ref<EntryType>('other')
+const editDescription = ref('')
+const editError = ref('')
+const saving = ref(false)
+
+function startEdit() {
+  editTitle.value = props.entry.title
+  editType.value = props.entry.type
+  editDescription.value = props.entry.description ?? ''
+  editError.value = ''
+  editing.value = true
+}
+
+function cancelEdit() {
+  editing.value = false
+  editError.value = ''
+}
+
+async function saveEdit() {
+  const title = editTitle.value.trim()
+  if (title.length === 0) {
+    editError.value = '标题不能为空'
+    return
+  }
+  if (title.length > 200) {
+    editError.value = '标题最多 200 个字符'
+    return
+  }
+  if (editDescription.value.length > 20000) {
+    editError.value = '简介最多 20000 个字符'
+    return
+  }
+
+  saving.value = true
+  editError.value = ''
+  try {
+    const updated = await updateEntry(props.entry.id, {
+      title,
+      type: editType.value,
+      description: editDescription.value.trim() || null,
+    })
+    editing.value = false
+    emit('updated', updated)
+  } catch (error) {
+    editError.value = describeApiError(error, '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+/* ---- 标签 ---- */
+
+const tagPickerOpen = ref(false)
 
 function ratingOf(tagId: number): number | null {
   return entryTags.value.find((item) => item.tag_id === tagId)?.rating ?? null
@@ -98,6 +171,7 @@ function ratingOf(tagId: number): number | null {
 /** PUT 是幂等的：不存在则建关系，存在则只更新评分 */
 async function changeRating(entryTag: EntryTag, value: number | null) {
   errorMessage.value = ''
+  infoMessage.value = ''
   try {
     const updated = await upsertEntryTag(props.entry.id, entryTag.tag_id, { rating: value })
     const index = entryTags.value.findIndex((item) => item.tag_id === entryTag.tag_id)
@@ -111,10 +185,43 @@ async function changeRating(entryTag: EntryTag, value: number | null) {
   }
 }
 
+/** 添加标签：只建关系不评分，评分留空由用户稍后再打 */
+async function addTag(tagId: number) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    const created = await upsertEntryTag(props.entry.id, tagId, { rating: null })
+    if (!entryTags.value.some((item) => item.tag_id === tagId)) {
+      entryTags.value.push(created)
+    }
+    if (entryTags.value.length > 0 && !tagPickerOpen.value) {
+      tagPickerOpen.value = true
+    }
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '添加标签失败')
+  }
+}
+
+/** 移出标签：只删关系，标签定义仍在，其他条目不受影响 */
+async function removeTag(entryTag: EntryTag) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    await removeEntryTag(props.entry.id, entryTag.tag_id)
+    entryTags.value = entryTags.value.filter((item) => item.tag_id !== entryTag.tag_id)
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '移出标签失败')
+  }
+}
+
 /* ---- 资源 ---- */
+
+const resourceBusyId = ref<number | null>(null)
+const confirmDetachId = ref<number | null>(null)
 
 async function addFiles() {
   errorMessage.value = ''
+  infoMessage.value = ''
   try {
     const paths = await pickFiles()
     if (paths.length === 0) {
@@ -133,6 +240,7 @@ async function addFiles() {
 
 async function open(resource: Resource) {
   errorMessage.value = ''
+  infoMessage.value = ''
   try {
     const result = await openResource(resource.id)
     if (!result.ok) {
@@ -140,6 +248,45 @@ async function open(resource: Resource) {
     }
   } catch (error) {
     errorMessage.value = describeApiError(error, '打开文件失败')
+  }
+}
+
+/** 重新检测：文件不存在不算失败，后端返回 availability='missing' 与 changed 标记 */
+async function recheck(resource: Resource) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  resourceBusyId.value = resource.id
+  try {
+    const result = await recheckResource(resource.id)
+    const index = resources.value.findIndex((item) => item.id === resource.id)
+    if (index >= 0) {
+      const { changed, ...rest } = result
+      resources.value.splice(index, 1, rest)
+      infoMessage.value = changed
+        ? '状态已更新：' + AVAILABILITY_LABELS[rest.availability]
+        : '状态没有变化：' + AVAILABILITY_LABELS[rest.availability]
+    }
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '重新检测失败')
+  } finally {
+    resourceBusyId.value = null
+  }
+}
+
+/** 解除关联：只删数据库记录，不删除磁盘文件 */
+async function detach(resource: Resource) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  resourceBusyId.value = resource.id
+  try {
+    await deleteResource(props.entry.id, resource.id)
+    resources.value = resources.value.filter((item) => item.id !== resource.id)
+    infoMessage.value = `已解除与「${resource.file_name}」的关联，磁盘文件未改动`
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '解除关联失败')
+  } finally {
+    resourceBusyId.value = null
+    confirmDetachId.value = null
   }
 }
 
@@ -158,6 +305,20 @@ async function removeEntry() {
     confirmRemove.value = false
   }
 }
+
+/* 放在最后：此时所有 ref 都已初始化，immediate 回调访问它们才是安全的 */
+watch(
+  () => props.entry.id,
+  () => {
+    confirmRemove.value = false
+    confirmDetachId.value = null
+    tagPickerOpen.value = false
+    editing.value = false
+    infoMessage.value = ''
+    void loadAll()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -169,38 +330,87 @@ async function removeEntry() {
           {{ typeLabel }} · 更新于 {{ formatDateTime(entry.updated_at) }}
         </p>
       </div>
-      <button class="btn btn-ghost" type="button" title="关闭详情" @click="emit('close')">
-        ×
-      </button>
+      <div class="header-actions">
+        <button v-if="!editing" class="btn" type="button" @click="startEdit">编辑</button>
+        <button class="btn btn-ghost" type="button" title="关闭详情" @click="emit('close')">
+          ×
+        </button>
+      </div>
     </header>
 
     <div class="scroll">
       <ErrorBanner v-if="errorMessage" :message="errorMessage" @retry="loadAll" />
+      <p v-if="infoMessage" class="info">{{ infoMessage }}</p>
+
+      <!-- 编辑表单 -->
+      <form v-if="editing" class="edit-form" @submit.prevent="saveEdit">
+        <label class="field-label">
+          标题
+          <input v-model="editTitle" class="field" />
+        </label>
+        <label class="field-label">
+          类型
+          <select v-model="editType" class="field">
+            <option v-for="option in ENTRY_TYPE_OPTIONS" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+        <label class="field-label">
+          简介
+          <textarea v-model="editDescription" class="field" rows="3" />
+        </label>
+        <p v-if="editError" class="form-error">{{ editError }}</p>
+        <div class="form-actions">
+          <button class="btn" type="button" :disabled="saving" @click="cancelEdit">取消</button>
+          <button class="btn btn-primary" type="submit" :disabled="saving">
+            {{ saving ? '保存中…' : '保存' }}
+          </button>
+        </div>
+      </form>
 
       <!-- 标签与评分 -->
       <section class="section">
-        <h3 class="section-title">标签与评分（1–10 分）</h3>
+        <div class="section-head">
+          <h3 class="section-title">标签与评分（1–10 分）</h3>
+          <button
+            class="btn"
+            type="button"
+            @click="tagPickerOpen = !tagPickerOpen"
+          >
+            {{ tagPickerOpen ? '收起' : '添加标签' }}
+          </button>
+        </div>
+
+        <TagPicker
+          v-if="tagPickerOpen"
+          :tags="tagRefs"
+          :categories="categories"
+          :used-tag-ids="usedTagIds"
+          @pick="addTag"
+          @close="tagPickerOpen = false"
+        />
 
         <p v-if="loading" class="faint">加载中…</p>
 
         <p v-else-if="entryTags.length === 0" class="faint">
-          这个条目还没有标签。添加标签的入口在任务 T6-03 里实现。
+          这个条目还没有标签。点「添加标签」把已有的标签挂上来，评分可以之后再打。
         </p>
 
         <ul v-else class="tag-list">
           <li v-for="item in entryTags" :key="item.tag_id" class="tag-row">
-            <TagChip :name="item.tag_name"
-                     :color="colorOf(item.category_id)" />
+            <TagChip :name="item.tag_name" :color="colorOf(item.category_id)" />
             <RatingScale :rating="ratingOf(item.tag_id)" @change="changeRating(item, $event)" />
-            <button class="remove-tag" type="button" title="移出标签"></button>
+            <button
+              class="remove-tag"
+              type="button"
+              title="从这个条目移出该标签（不影响标签本身）"
+              @click="removeTag(item)"
+            >
+              移出
+            </button>
           </li>
         </ul>
-        <button 
-          class="add-tag"
-          type="button"
-          title="添加标签"
-        >
-        </button>
       </section>
 
       <!-- 简介 -->
@@ -226,29 +436,59 @@ async function removeEntry() {
         />
 
         <ul v-else class="resource-list">
-          <li v-for="resource in resources" :key="resource.id" class="resource-row">
-            <div class="resource-main">
-              <span class="resource-name" :title="resource.file_name">
-                {{ resource.file_name }}
+          <li v-for="resource in resources" :key="resource.id" class="resource-item">
+            <div class="resource-row">
+              <div class="resource-main">
+                <span class="resource-name" :title="resource.file_name">
+                  {{ resource.file_name }}
+                </span>
+                <span class="faint">
+                  {{ resource.extension || '—' }} · {{ formatBytes(resource.size_bytes) }}
+                </span>
+              </div>
+              <span class="availability" :class="resource.availability">
+                {{ AVAILABILITY_LABELS[resource.availability] }}
               </span>
-              <span class="faint">
-                {{ resource.extension || '—' }} · {{ formatBytes(resource.size_bytes) }}
-              </span>
+              <button
+                class="btn"
+                type="button"
+                :disabled="resource.availability !== 'present'"
+                @click="open(resource)"
+              >
+                打开
+              </button>
+              <button
+                class="btn"
+                type="button"
+                :disabled="resourceBusyId === resource.id"
+                @click="recheck(resource)"
+              >
+                {{ resourceBusyId === resource.id ? '检测中…' : '重新检测' }}
+              </button>
+              <button
+                v-if="confirmDetachId !== resource.id"
+                class="btn btn-ghost"
+                type="button"
+                @click="confirmDetachId = resource.id"
+              >
+                解除关联
+              </button>
             </div>
-            <span
-              class="availability"
-              :class="resource.availability"
-            >
-              {{ AVAILABILITY_LABELS[resource.availability] }}
-            </span>
-            <button
-              class="btn"
-              type="button"
-              :disabled="resource.availability !== 'present'"
-              @click="open(resource)"
-            >
-              打开
-            </button>
+
+            <div v-if="confirmDetachId === resource.id" class="detach-confirm">
+              <span>
+                确认解除与「{{ resource.file_name }}」的关联？只删记录，磁盘文件不会被删除。
+              </span>
+              <button class="btn" type="button" @click="confirmDetachId = null">取消</button>
+              <button
+                class="btn btn-danger"
+                type="button"
+                :disabled="resourceBusyId === resource.id"
+                @click="detach(resource)"
+              >
+                确认解除
+              </button>
+            </div>
           </li>
         </ul>
       </section>
@@ -298,8 +538,19 @@ async function removeEntry() {
   border-bottom: 1px solid var(--border);
 }
 
+.heading {
+  min-width: 0;
+}
+
 .title {
   font-size: 17px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
 .scroll {
@@ -312,6 +563,15 @@ async function removeEntry() {
   gap: 20px;
 }
 
+.info {
+  padding: 8px 12px;
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  color: var(--success-ink);
+  font-size: 12.5px;
+}
+
 .section {
   display: flex;
   flex-direction: column;
@@ -322,6 +582,7 @@ async function removeEntry() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .section-title {
@@ -329,6 +590,40 @@ async function removeEntry() {
   color: var(--text-dim);
   font-weight: 600;
 }
+
+/* ---- 编辑表单 ---- */
+
+.edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-alt);
+}
+
+.field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.form-error {
+  color: var(--danger);
+  font-size: 12px;
+  white-space: pre-line;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---- 标签 ---- */
 
 .tag-list,
 .resource-list {
@@ -348,23 +643,37 @@ async function removeEntry() {
 }
 
 .remove-tag {
-  
-
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 12px;
 }
 
-.description {
-  color: var(--text);
-  white-space: pre-wrap;
+.remove-tag:hover {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ---- 资源 ---- */
+
+.resource-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .resource-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--panel);
+  flex-wrap: wrap;
 }
 
 .resource-main {
@@ -393,6 +702,26 @@ async function removeEntry() {
   color: var(--danger);
 }
 
+.detach-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  font-size: 12.5px;
+}
+
+.description {
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+/* ---- 底部 ---- */
+
 .footer {
   display: flex;
   align-items: center;
@@ -410,7 +739,7 @@ async function removeEntry() {
 }
 
 .confirm-text {
-  color: #a5282c;
+  color: var(--danger-ink);
   font-size: 13px;
 }
 

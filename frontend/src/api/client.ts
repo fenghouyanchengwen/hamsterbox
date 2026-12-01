@@ -33,6 +33,9 @@ import {
   type ResourceCreatePayload,
   type ResourceList,
   type ResourceRecheck,
+  type ShareExportPreview,
+  type ShareImportPreview,
+  type ShareImportResult,
   type Tag,
   type TagCategory,
   type TagCategoryCreatePayload,
@@ -310,7 +313,7 @@ export async function createEntry(payload: EntryCreatePayload): Promise<Entry> {
       title,
       type: payload.type,
       description: payload.description ?? null,
-      cover_path: payload.cover_path ?? null,
+      has_cover: false,
       review: null,
       lifecycle_state: 'library',
       created_at: now,
@@ -701,4 +704,121 @@ export async function removeEntryTag(entryId: number, tagId: number): Promise<vo
     return delay(undefined)
   }
   return request<void>(`/entries/${entryId}/tags/${tagId}`, { method: 'DELETE' })
+}
+
+/* ------------------------------------------------------------------ */
+/* 分享包                                                              */
+/* ------------------------------------------------------------------ */
+
+const SHARE_MEDIA_TYPE = 'application/octet-stream'
+
+/**
+ * 上传二进制并读取 JSON 响应。
+ *
+ * 分享包导入的两个接口都用 application/octet-stream 传原始 .hbox 字节，
+ * 不能用 request() 的默认 JSON 头。
+ */
+async function uploadBinary<T>(path: string, data: ArrayBuffer): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': SHARE_MEDIA_TYPE },
+    body: data,
+  })
+
+  if (!response.ok) {
+    let body: ApiErrorBody = { code: 'UNKNOWN', message: `HTTP ${response.status}` }
+    try {
+      body = (await response.json()) as ApiErrorBody
+    } catch {
+      // 后端没返回 JSON 时保留兜底
+    }
+    throw new ApiRequestError(response.status, body)
+  }
+  return (await response.json()) as T
+}
+
+/** 导出前预览：返回将要写入分享包的条目快照，不产生文件 */
+export async function previewShareExport(entryIds: number[]): Promise<ShareExportPreview> {
+  if (USE_MOCK) {
+    const entries = mockEntries
+      .filter((entry) => entryIds.includes(entry.id))
+      .map((entry) => ({
+        share_id: entry.share_id,
+        title: entry.title,
+        type: entry.type,
+        description: entry.description,
+        source_review: entry.review,
+        share_review: null,
+        tags: buildEntryTags(entry.id).map((item) => ({
+          tag_ref: `mock-${item.tag_id}`,
+          name: item.tag_name,
+          rating: item.rating,
+        })),
+        resources: (mockResources[entry.id] ?? []).map((item) => ({
+          share_id: item.share_id,
+          file_name: item.file_name,
+        })),
+      }))
+    return delay({ entries })
+  }
+  return request<ShareExportPreview>('/share/export/preview', {
+    method: 'POST',
+    body: JSON.stringify({ entry_ids: entryIds }),
+  })
+}
+
+/** 导出分享包，返回 .hbox 文件内容 */
+export async function exportSharePackage(entryIds: number[]): Promise<Blob> {
+  if (USE_MOCK) {
+    return new Blob([`MOCK-HBOX entries=${entryIds.length}`], { type: SHARE_MEDIA_TYPE })
+  }
+
+  const response = await fetch(`${BASE}/share/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ entry_ids: entryIds }),
+  })
+  if (!response.ok) {
+    let body: ApiErrorBody = { code: 'UNKNOWN', message: `HTTP ${response.status}` }
+    try {
+      body = (await response.json()) as ApiErrorBody
+    } catch {
+      // 忽略
+    }
+    throw new ApiRequestError(response.status, body)
+  }
+  return await response.blob()
+}
+
+/**
+ * 预览导入：只读，不写库。
+ *
+ * tagCategories 形如 `${tag_ref}:${category_id}`，不传则导入到系统「未分类标签」。
+ */
+export async function previewShareImport(
+  data: ArrayBuffer,
+  tagCategories: string[] = [],
+): Promise<ShareImportPreview> {
+  const query = new URLSearchParams()
+  tagCategories.forEach((item) => query.append('tag_category', item))
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  return uploadBinary<ShareImportPreview>(`/share/import/preview${suffix}`, data)
+}
+
+/**
+ * 提交导入：必须带上预览返回的 package_sha256，后端据此确认是同一个包。
+ *
+ * entryShareIds 为空表示导入包内全部条目。
+ */
+export async function commitShareImport(
+  data: ArrayBuffer,
+  previewSha256: string,
+  entryShareIds: string[] = [],
+  tagCategories: string[] = [],
+): Promise<ShareImportResult> {
+  const query = new URLSearchParams()
+  query.set('preview_sha256', previewSha256)
+  entryShareIds.forEach((id) => query.append('entry_share_id', id))
+  tagCategories.forEach((item) => query.append('tag_category', item))
+  return uploadBinary<ShareImportResult>(`/share/import?${query.toString()}`, data)
 }

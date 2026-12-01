@@ -149,6 +149,8 @@ EntryTag 连接一个条目和一个标签，并在该关系上保存一个可�
 | PATCH | `/api/tag-categories/{category_id}` | 修改名称、颜色或排序 |
 | DELETE | `/api/tag-categories/{category_id}` | 删除空分类 |
 
+`GET /api/tag-categories` 的每项额外返回只读字段 `tag_count`（该分类下的标签数量，系统分类同样统计）。
+
 创建分类请求：
 
 ```json
@@ -204,6 +206,33 @@ EntryTag 连接一个条目和一个标签，并在该关系上保存一个可�
 `PUT` 使用同一对条目和标签时执行幂等更新：不存在则创建，存在则更新评分。`DELETE` 只移除条目标签关系，不删除标签定义。
 
 条目整体评价通过现有条目编辑接口 `PATCH /api/entries/{entry_id}` 的 `review` 字段更新。
+
+### 5.4 标签批量操作
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/api/tags/batch/move` | 批量把标签移动到目标分类 |
+| POST | `/api/tags/batch/delete` | 批量删除未被使用的标签 |
+
+请求体：
+
+```json
+{"tag_ids": [1, 2, 3], "category_id": 4}
+{"tag_ids": [1, 2, 3]}
+```
+
+语义：
+
+- 逐项执行、**部分成功**，整体返回 `200`，响应为逐项结果数组：
+  ```json
+  [
+    {"tag_id": 1, "ok": true, "code": null, "message": null},
+    {"tag_id": 2, "ok": false, "code": "TAG_IN_USE", "message": "标签仍被条目使用"}
+  ]
+  ```
+- 批量移动先校验目标分类，不存在时返回 `404 TAG_CATEGORY_NOT_FOUND`，不执行任何移动；
+- 单项失败码复用既有错误码：`TAG_NOT_FOUND`、`TAG_NAME_DUPLICATED`、`TAG_IN_USE`；
+- `tag_ids` 为空返回 `422`。
 
 ## 6. 错误码
 

@@ -8,13 +8,17 @@ import {
   listEntries,
   recordSearchHistory,
 } from '../api/client'
+import { appearance } from '../appearance'
 import { USE_MOCK } from '../config'
 import { ENTRY_TYPE_OPTIONS } from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
 import EntryCard from '../components/EntryCard.vue'
+import EntryTile from '../components/EntryTile.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import FilterBar from '../components/FilterBar.vue'
 import LoadingSkeleton from '../components/LoadingSkeleton.vue'
+import ShareExportDialog from '../components/ShareExportDialog.vue'
+import ShareImportDialog from '../components/ShareImportDialog.vue'
 import type { Entry, EntryType, SortKey, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 
@@ -36,6 +40,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'select', entry: Entry): void
   (e: 'remove-tag', tagId: number): void
+  /** 导入可能新增标签，通知上层刷新分类与标签 */
+  (e: 'changed'): void
 }>()
 
 const keyword = ref('')
@@ -48,6 +54,18 @@ const entries = ref<Entry[]>([])
 const total = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
+
+/** 列表 / 图标视图，来自设置页的外观选项 */
+const layout = computed(() => appearance.value.entryLayout)
+
+const showExport = ref(false)
+const showImport = ref(false)
+
+function handleImported(): void {
+  showImport.value = false
+  void load()
+  emit('changed')
+}
 
 const activeTags = computed(() =>
   props.tagRefs.filter((tag) => props.selectedTagIds.includes(tag.id)),
@@ -203,7 +221,11 @@ async function submitForm() {
           <span v-if="USE_MOCK" class="mock-badge">演示数据</span>
         </p>
       </div>
-      <button class="btn btn-primary" type="button" @click="openForm">新建条目</button>
+      <div class="header-actions">
+        <button class="btn" type="button" @click="showExport = true">导出</button>
+        <button class="btn" type="button" @click="showImport = true">导入</button>
+        <button class="btn btn-primary" type="button" @click="openForm">新建条目</button>
+      </div>
     </header>
 
     <FilterBar
@@ -259,17 +281,35 @@ async function submitForm() {
         @action="openForm"
       />
 
-      <!-- 状态四：有数据 -->
-      <div v-else class="list">
-        <EntryCard
-          v-for="entry in entries"
-          :key="entry.id"
-          :entry="entry"
-          :selected="entry.id === props.selectedId"
-          @select="emit('select', $event)"
-        />
+      <!-- 状态四：有数据。按设置里的条目视图切换列表 / 图标 -->
+      <div v-else class="list" :class="layout">
+        <template v-if="layout === 'grid'">
+          <EntryTile
+            v-for="entry in entries"
+            :key="entry.id"
+            :entry="entry"
+            :selected="entry.id === props.selectedId"
+            @select="emit('select', $event)"
+          />
+        </template>
+        <template v-else>
+          <EntryCard
+            v-for="entry in entries"
+            :key="entry.id"
+            :entry="entry"
+            :selected="entry.id === props.selectedId"
+            @select="emit('select', $event)"
+          />
+        </template>
       </div>
     </div>
+
+    <ShareExportDialog v-if="showExport" :entries="entries" @close="showExport = false" />
+    <ShareImportDialog
+      v-if="showImport"
+      @close="showImport = false"
+      @imported="handleImported"
+    />
   </div>
 </template>
 
@@ -298,8 +338,8 @@ async function submitForm() {
   margin-left: 8px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #fff4d6;
-  color: #8a6100;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
   font-size: 11px;
 }
 
@@ -336,5 +376,19 @@ async function submitForm() {
   flex-direction: column;
   gap: 10px;
   padding-bottom: 16px;
+}
+
+/* 图标视图：按封面网格排布，一屏能看到更多条目 */
+.list.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.header-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
 }
 </style>

@@ -37,6 +37,11 @@ onMounted(async () => {
     backendStatus.value = 'down'
   }
 
+  await loadTaxonomy()
+})
+
+/** 分类与标签：启动时加载一次，标签管理里改完后由 changed 事件再拉一次 */
+async function loadTaxonomy() {
   try {
     const [categoryList, tagList] = await Promise.all([listTagCategories(), listTags()])
     categories.value = categoryList
@@ -45,7 +50,7 @@ onMounted(async () => {
     categories.value = []
     tags.value = []
   }
-})
+}
 
 /** Tag 没有颜色，颜色在分类上，这里把两者拼成界面用的视图对象 */
 const tagRefs = computed<TagRef[]>(() => {
@@ -91,6 +96,12 @@ function selectEntry(entry: Entry) {
 /** 条目被移出库后：关掉详情，并让列表重新拉一次 */
 function handleRemoved() {
   selectedEntry.value = null
+  refreshToken.value += 1
+}
+
+/** 条目编辑保存后：同步详情栏标题，并让列表刷新 */
+function handleUpdated(entry: Entry) {
+  selectedEntry.value = entry
   refreshToken.value += 1
 }
 </script>
@@ -155,34 +166,40 @@ function handleRemoved() {
       </footer>
     </aside>
 
-    <!-- 第二栏：列表 -->
-    <section class="list-pane">
-      <LibraryView
-        v-if="pane === 'library'"
-        :tag-refs="tagRefs"
-        :selected-tag-ids="selectedTagIds"
-        :selected-id="selectedEntry ? selectedEntry.id : null"
-        :refresh-token="refreshToken"
-        @select="selectEntry"
-        @remove-tag="toggleTag"
-      />
-      <SettingsView v-else />
-    </section>
+    <!-- 第二、三栏：列表 + 详情；设置页占满这两栏 -->
+    <template v-if="pane === 'library'">
+      <section class="list-pane">
+        <LibraryView
+          :tag-refs="tagRefs"
+          :selected-tag-ids="selectedTagIds"
+          :selected-id="selectedEntry ? selectedEntry.id : null"
+          :refresh-token="refreshToken"
+          @select="selectEntry"
+          @remove-tag="toggleTag"
+          @changed="loadTaxonomy"
+        />
+      </section>
 
-    <!-- 第三栏：详情 -->
-    <section class="detail-pane">
-      <EntryDetailView
-        v-if="selectedEntry"
-        :entry="selectedEntry"
-        :categories="categories"
-        @close="selectedEntry = null"
-        @removed="handleRemoved"
-      />
-      <EmptyState
-        v-else
-        title="还没有选中条目"
-        description="从中间列表点一张卡片，这里会显示它的标签评分、简介和关联文件。"
-      />
+      <section class="detail-pane">
+        <EntryDetailView
+          v-if="selectedEntry"
+          :entry="selectedEntry"
+          :categories="categories"
+          :tag-refs="tagRefs"
+          @close="selectedEntry = null"
+          @removed="handleRemoved"
+          @updated="handleUpdated"
+        />
+        <EmptyState
+          v-else
+          title="还没有选中条目"
+          description="从中间列表点一张卡片，这里会显示它的标签评分、简介和关联文件。"
+        />
+      </section>
+    </template>
+
+    <section v-else class="settings-pane">
+      <SettingsView @changed="loadTaxonomy" />
     </section>
   </div>
 </template>
@@ -317,8 +334,8 @@ function handleRemoved() {
   margin-left: auto;
   padding: 0 6px;
   border-radius: 999px;
-  background: #fff4d6;
-  color: #8a6100;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
   font-size: 11px;
 }
 
@@ -335,5 +352,13 @@ function handleRemoved() {
   min-width: 0;
   min-height: 0;
   background: var(--panel);
+}
+
+/* 设置页占满列表 + 详情两栏，避免挤在 380px 的列表栏里 */
+.settings-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
 }
 </style>
