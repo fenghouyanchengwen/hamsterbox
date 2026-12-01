@@ -146,7 +146,9 @@ def test_share_rating_boundaries_roundtrip_without_tag_identity_leak(libraries, 
     assert preview_entry["entry_tags"][0]["rating"] == rating
     assert preview_entry["source_review"] == source_review
     tag_ref = preview_entry["tags"][0]["tag_ref"]
-    assert set(preview_entry["tags"][0]) == {"tag_ref", "name"}
+    assert preview_entry["tags"][0]["category_ref"] == "往返分类"
+    assert set(preview_entry["tags"][0]) == {"tag_ref", "name", "category_ref"}
+    assert preview.json()["tag_color_groups"] == [{"category_ref": "往返分类", "tag_refs": [tag_ref]}]
     assert UUID(tag_ref)
     assert str(source_tag_id) != tag_ref
 
@@ -167,6 +169,50 @@ def test_share_rating_boundaries_roundtrip_without_tag_identity_leak(libraries, 
         assert target_relation.rating == rating
         assert target_tag.name == "往返标签"
         assert tag_ref != str(target_tag.id)
+        stored = session.scalars(select(TagCategoryModel)).all()
+        assert [item.name for item in stored] == ["未分类标签"]
+        assert stored[0].color is None and stored[0].system_key == "uncategorized"
+        assert target_tag.category_id == stored[0].id
+
+
+def test_package_without_category_ref_imports_and_colors_each_tag_alone(libraries):
+    client, active, (_, receiver) = libraries
+    created = client.post("/api/entries", json={"title": "旧包往返", "type": "other"})
+    assert created.status_code == 201, created.text
+    source_id = created.json()["id"]
+    category = client.post("/api/tag-categories", json={"name": "旧分类", "color": "#654321"})
+    tag = client.post("/api/tags", json={"category_id": category.json()["id"], "name": "旧标签"})
+    assert client.put(
+        f"/api/entries/{source_id}/tags/{tag.json()['id']}", json={"rating": 4},
+    ).status_code < 300
+    exported = client.post("/api/share/export", json={"entry_ids": [source_id]})
+    assert exported.status_code == 200, exported.text
+    with ZipFile(BytesIO(exported.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    manifest["entries"][0]["tags"][0].pop("category_ref")
+    archive = BytesIO()
+    with ZipFile(archive, "w", ZIP_DEFLATED) as output:
+        output.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+    package = archive.getvalue()
+
+    active[0] = receiver
+    preview = client.post(PREVIEW, content=package, headers=BINARY)
+    assert preview.status_code == 200, preview.text
+    tag_ref = preview.json()["manifest"]["entries"][0]["tags"][0]["tag_ref"]
+    assert "category_ref" not in preview.json()["manifest"]["entries"][0]["tags"][0]
+    assert preview.json()["tag_color_groups"] == [{"category_ref": None, "tag_refs": [tag_ref]}]
+    imported = client.post(
+        IMPORT,
+        params={"preview_sha256": preview.json()["package_sha256"]},
+        content=package,
+        headers=BINARY,
+    )
+    assert imported.status_code == 200, imported.text
+    with receiver() as session:
+        stored = session.scalars(select(TagCategoryModel)).all()
+        assert [item.name for item in stored] == ["未分类标签"]
+        assert stored[0].color is None
+        assert session.scalar(select(TagModel.name)) == "旧标签"
 
 
 def test_ambiguous_and_stale_fingerprints_are_reported(libraries, tmp_path):

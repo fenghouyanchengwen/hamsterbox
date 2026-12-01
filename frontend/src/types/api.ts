@@ -299,7 +299,7 @@ export interface ShareExportSnapshot {
   description: string | null
   source_review: string | null
   share_review: string | null
-  tags: { tag_ref: string; name: string; rating: number | null }[]
+  tags: { tag_ref: string; name: string; category_ref?: string; rating: number | null }[]
   resources: { share_id: string; file_name: string }[]
 }
 
@@ -323,11 +323,19 @@ export interface ShareImportEntryState {
   tag_conflicts?: { tag_ref: string; name: string; rating: number | null }[]
 }
 
+export interface ShareTagColorGroup {
+  /** 发送方分类名称。为空时这一组只有一个标签，预览单独着色。 */
+  category_ref: string | null
+  tag_refs: string[]
+}
+
 export interface ShareImportPreview {
   /** 提交时必须回传，用于确认"预览与提交是同一个包" */
   package_sha256: string
   manifest: { entries?: { title?: string }[]; [key: string]: unknown }
   warnings: string[]
+  /** 展示层按此顺序取色。响应不含色值，保存后丢弃。 */
+  tag_color_groups: ShareTagColorGroup[]
   entries: ShareImportEntryState[]
 }
 

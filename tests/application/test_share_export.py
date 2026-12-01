@@ -9,10 +9,10 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.application.share_export import ShareExportError, export_share_package
+from app.application.share_export import ShareExportError, export_share_package, snapshot_share_entries
 from app.db.base import Base
 from app.db.models import EntryModel, EntryTagModel, ResourceModel, TagCategoryModel, TagModel
-from app.db.share_export_repository import ShareExportRepository
+from app.db.share_export_repository import ExportEntry, ExportTag, ShareExportRepository
 
 
 @pytest.fixture
@@ -64,6 +64,7 @@ def test_exports_two_entries_with_fresh_hash_and_without_private_data(sample):
     assert a["source_review"] == "整体评价" and a["share_review"] is None
     assert a["entry_tags"][0]["rating"] == 10 and b["entry_tags"][0]["rating"] is None
     assert a["tags"][0]["tag_ref"] == b["tags"][0]["tag_ref"]
+    assert a["tags"][0]["category_ref"] == b["tags"][0]["category_ref"] == "分类"
     assert a["resources"][0]["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
     assert a["resources"][0]["size_bytes"] == file.stat().st_size
     text = json.dumps(manifest, ensure_ascii=False)
@@ -133,4 +134,47 @@ def test_each_export_generates_fresh_package_and_tag_refs(sample):
     b = unpack(export_share_package(repo, [first.id], library_id))
     assert a["package_id"] != b["package_id"]
     assert a["entries"][0]["tags"][0]["tag_ref"] != b["entries"][0]["tags"][0]["tag_ref"]
+    assert a["entries"][0]["tags"][0]["category_ref"] == b["entries"][0]["tags"][0]["category_ref"]
     assert a["entries"][0]["share_id"] == b["entries"][0]["share_id"]
+
+
+def test_same_category_shares_category_ref_and_color_stays_out(sample):
+    session, first, *_ = sample
+    now = datetime.now(timezone.utc)
+    other = TagCategoryModel(name="另一分类", color="#abcdef", sort_order=1, created_at=now, updated_at=now)
+    session.add(other)
+    session.flush()
+    other_tag = TagModel(
+        category_id=other.id, name="音乐", normalized_name="音乐", created_at=now, updated_at=now,
+    )
+    session.add(other_tag)
+    session.flush()
+    session.add(EntryTagModel(entry_id=first.id, tag_id=other_tag.id, rating=2, created_at=now, updated_at=now))
+    session.commit()
+    entry = unpack(export_share_package(ShareExportRepository(session), [first.id], str(uuid4())))["entries"][0]
+    by_name = {tag["name"]: tag for tag in entry["tags"]}
+    assert by_name["剧情"]["category_ref"] == "分类"
+    assert by_name["音乐"]["category_ref"] == "另一分类"
+    assert by_name["剧情"]["tag_ref"] != by_name["音乐"]["tag_ref"]
+    text = json.dumps(entry, ensure_ascii=False)
+    assert "#123456" not in text and "#abcdef" not in text
+    assert "category_id" not in text and "system_key" not in text
+
+
+def test_tag_without_category_omits_category_ref():
+    now = datetime.now(timezone.utc)
+    entry = ExportEntry(
+        str(uuid4()), "无分类条目", "other", None, None, now, now, (),
+        (ExportTag(1, "散标签", None, None), ExportTag(2, "空白分类", 3, "  ")),
+    )
+
+    class Repository:
+        def get(self, entry_id):
+            return entry if entry_id == 1 else None
+
+    tags = snapshot_share_entries(Repository(), [1])[0]["tags"]
+    assert tags == [
+        {"tag_ref": tags[0]["tag_ref"], "name": "散标签"},
+        {"tag_ref": tags[1]["tag_ref"], "name": "空白分类"},
+    ]
+    assert "category_ref" not in tags[0] and "category_ref" not in tags[1]

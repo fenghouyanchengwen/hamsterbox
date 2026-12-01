@@ -64,8 +64,37 @@ def _project_known_fields(value, schema):
     return value
 
 
+def preview_tag_color_groups(manifest: dict) -> list[dict]:
+    """导入预览的着色分组。只给出分组，不包含色值。
+
+    有 category_ref 的标签按该字符串的 Unicode 码点序分组，同组同色。
+    没有该字段的标签各自成组，排在分类组之后，顺序为包中首次出现的顺序。
+    同一份 manifest 多次计算的结果相同。展示层按这个顺序取调色板。
+    """
+    categorized: dict[str, list[str]] = {}
+    uncategorized: list[str] = []
+    seen: set[str] = set()
+    for entry in manifest["entries"]:
+        for tag in entry["tags"]:
+            ref = tag["tag_ref"]
+            if ref in seen:
+                continue
+            seen.add(ref)
+            category = tag.get("category_ref")
+            if isinstance(category, str) and category.strip():
+                categorized.setdefault(category, []).append(ref)
+            else:
+                uncategorized.append(ref)
+    groups = [
+        {"category_ref": name, "tag_refs": categorized[name]}
+        for name in sorted(categorized)
+    ]
+    groups.extend({"category_ref": None, "tag_refs": [ref]} for ref in uncategorized)
+    return groups
+
+
 def _check_semantics(manifest):
-    entry_ids, resource_ids, tag_names = set(), set(), {}
+    entry_ids, resource_ids, tag_defs = set(), set(), {}
     for entry in manifest["entries"]:
         if not entry["title"].strip():
             raise SharePreviewError("条目标题不能为空")
@@ -77,10 +106,11 @@ def _check_semantics(manifest):
             ref = tag["tag_ref"]
             if not tag["name"].strip():
                 raise SharePreviewError("标签名称不能为空")
-            if ref in refs or (ref in tag_names and tag_names[ref] != tag["name"]):
+            definition = (tag["name"], tag.get("category_ref"))
+            if ref in refs or (ref in tag_defs and tag_defs[ref] != definition):
                 raise SharePreviewError("标签引用重复或定义不一致")
             refs.add(ref)
-            tag_names[ref] = tag["name"]
+            tag_defs[ref] = definition
         associated = set()
         for relation in entry["entry_tags"]:
             ref = relation["tag_ref"]

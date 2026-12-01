@@ -9,7 +9,11 @@ from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
-from app.application.share_preview import SharePreviewError, preview_share_package
+from app.application.share_preview import (
+    SharePreviewError,
+    preview_share_package,
+    preview_tag_color_groups,
+)
 from app.application.share_export import export_share_package
 from app.db.share_export_repository import ExportEntry
 
@@ -86,6 +90,39 @@ def test_unknown_version_and_invalid_rating_rejected(manifest):
     manifest["format_version"] = "1.0.0"
     manifest["entries"][0]["entry_tags"][0]["rating"] = 11
     with pytest.raises(SharePreviewError, match="格式规范"):
+        preview_share_package(package(manifest))
+
+
+def test_category_groups_are_stable_and_old_packages_split_by_tag(manifest):
+    grouped = preview_tag_color_groups(manifest)
+    assert grouped == preview_tag_color_groups(manifest)
+    ref = manifest["entries"][0]["tags"][0]["tag_ref"]
+    assert grouped == [{"category_ref": "玩法", "tag_refs": [ref]}]
+    manifest["entries"][0]["tags"][0].pop("category_ref")
+    preview = preview_share_package(package(manifest))
+    assert "category_ref" not in preview.manifest["entries"][0]["tags"][0]
+    assert preview_tag_color_groups(preview.manifest) == [{"category_ref": None, "tag_refs": [ref]}]
+
+
+def test_same_category_ref_forms_one_group_before_untagged(manifest):
+    first = manifest["entries"][0]["tags"][0]["tag_ref"]
+    second = str(uuid4())
+    manifest["entries"][0]["tags"].append({"tag_ref": second, "name": "音乐"})
+    manifest["entries"][0]["entry_tags"].append({"tag_ref": second, "rating": None})
+    groups = preview_tag_color_groups(manifest)
+    assert groups == [
+        {"category_ref": "玩法", "tag_refs": [first]},
+        {"category_ref": None, "tag_refs": [second]},
+    ]
+
+
+def test_inconsistent_category_ref_rejected(manifest):
+    copied = deepcopy(manifest["entries"][0])
+    copied["share_id"] = str(uuid4())
+    manifest["entries"][0]["tags"][0]["category_ref"] = "玩法"
+    copied["tags"][0]["category_ref"] = "另一分类"
+    manifest["entries"].append(copied)
+    with pytest.raises(SharePreviewError, match="不一致"):
         preview_share_package(package(manifest))
 
 
