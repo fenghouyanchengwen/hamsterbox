@@ -256,6 +256,34 @@ export async function listEntries(params: EntryListParams = {}): Promise<Paginat
   return request<Paginated<Entry>>(`/entries?${query.toString()}`)
 }
 
+/** 最近搜索过的关键词，最新在前，最多 10 条 */
+export async function getSearchHistory(): Promise<string[]> {
+  if (USE_MOCK) {
+    return []
+  }
+  const data = await request<{ items: string[] }>('/search-history')
+  return data.items
+}
+
+/** 记录一次关键词搜索，返回更新后的历史 */
+export async function recordSearchHistory(q: string): Promise<string[]> {
+  if (USE_MOCK) {
+    return []
+  }
+  const data = await request<{ items: string[] }>('/search-history', {
+    method: 'POST',
+    body: JSON.stringify({ q }),
+  })
+  return data.items
+}
+
+export async function clearSearchHistory(): Promise<void> {
+  if (USE_MOCK) {
+    return
+  }
+  await request<void>('/search-history', { method: 'DELETE' })
+}
+
 /** 条目详情，响应里已带 resources（EntryDetail），无需再调资源列表 */
 export async function getEntry(entryId: number): Promise<EntryDetail> {
   if (USE_MOCK) {

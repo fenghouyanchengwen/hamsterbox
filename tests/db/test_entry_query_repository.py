@@ -163,6 +163,11 @@ def test_sort_orders(session: Session, library) -> None:
         "Hades",
         "Dune 小说",
     ]
+    assert titles(search(repository, sort="created_desc")) == [
+        "塞尔达传说",
+        "Dune 小说",
+        "Hades",
+    ]
 
 
 def test_pagination_is_stable_and_does_not_repeat(session: Session, library) -> None:

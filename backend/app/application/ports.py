@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.db.records import (
+    AppSettingRecord,
     EntryQueryRow,
     EntryTagRecord,
     StoredResource,
@@ -227,4 +228,12 @@ class EntryQueryRepository(Protocol):
         rating_min: int | None,
         rating_max: int | None,
     ) -> int:
+        ...
+
+
+class AppSettingRepository(Protocol):
+    def get_value(self, key: str, default: str | None = None) -> str | None:
+        ...
+
+    def set(self, key: str, value: str) -> AppSettingRecord:
         ...

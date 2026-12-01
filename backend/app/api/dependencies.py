@@ -5,8 +5,10 @@ from app.application.entry_service import EntryService
 from app.application.ports import FileTypeDetector
 from app.application.rating_service import RatingService
 from app.application.resource_service import ResourceService
+from app.application.search_history_service import SearchHistoryService
 from app.application.search_service import SearchService
 from app.application.tag_service import TagService
+from app.db.app_setting_repository import SqliteAppSettingRepository
 from app.db.entry_query_repository import SqliteEntryQueryRepository
 from app.db.entry_repository import SqliteEntryRepository
 from app.db.entry_tag_repository import SqliteEntryTagRepository
@@ -107,6 +109,18 @@ def get_search_service() -> Generator[SearchService, None, None]:
     session = get_session()
     try:
         yield SearchService(repository=SqliteEntryQueryRepository(session))
+    finally:
+        session.close()
+
+
+def get_search_history_service() -> Generator[SearchHistoryService, None, None]:
+    session = get_session()
+    try:
+        yield SearchHistoryService(repository=SqliteAppSettingRepository(session))
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
