@@ -344,3 +344,48 @@ export interface ShareImportResult {
   skipped_share_ids: string[]
   warnings: string[]
 }
+
+/* ------------------------------------------------------------------ */
+/* 安全删除（Beta 一阶段）                                             */
+/* ------------------------------------------------------------------ */
+
+/** 共享同一文件的另一个条目 */
+export interface ResourceSharedEntryRef {
+  entry_id: number
+  entry_title: string
+  resource_id: number
+}
+
+export interface ResourceDeletePreviewItem {
+  resource_id: number
+  entry_id: number
+  file_name: string
+  extension: string
+  size_bytes: number | null
+  availability: string
+  /** 该文件是否还被其他条目引用 */
+  shared: boolean
+  affected_entries: ResourceSharedEntryRef[]
+}
+
+export interface ResourceDeletePreview {
+  items: ResourceDeletePreviewItem[]
+  has_shared_files: boolean
+  total_files: number
+  total_affected_links: number
+}
+
+export interface ResourceDeleteRequestPayload {
+  resource_ids: number[]
+  /** 必须为 true，否则后端返回 RESOURCE_DELETE_CONFIRM_REQUIRED */
+  confirmed: boolean
+  /** 存在共享文件时必须为 true，否则 RESOURCE_SHARED_CONFIRM_REQUIRED */
+  acknowledge_shared: boolean
+}
+
+export interface ResourceDeleteResult {
+  deleted_resource_ids: number[]
+  affected_entry_ids: number[]
+  /** 实际移入系统回收站的文件数 */
+  recycled_count: number
+}

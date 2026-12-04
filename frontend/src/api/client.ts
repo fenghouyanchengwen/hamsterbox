@@ -31,6 +31,9 @@ import {
   type Paginated,
   type Resource,
   type ResourceCreatePayload,
+  type ResourceDeletePreview,
+  type ResourceDeleteRequestPayload,
+  type ResourceDeleteResult,
   type ResourceList,
   type ResourceRecheck,
   type ShareExportPreview,
@@ -821,4 +824,78 @@ export async function commitShareImport(
   entryShareIds.forEach((id) => query.append('entry_share_id', id))
   tagCategories.forEach((item) => query.append('tag_category', item))
   return uploadBinary<ShareImportResult>(`/share/import?${query.toString()}`, data)
+}
+
+/* ------------------------------------------------------------------ */
+/* 安全删除（Beta 一）                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 删除前预览：返回每个文件的信息、是否被其他条目共享、受影响的条目。
+ *
+ * 只读，不改任何数据。界面的"逐文件勾选 + 二次确认"就建立在这份结果上。
+ */
+export async function previewResourceDelete(
+  resourceIds: number[],
+): Promise<ResourceDeletePreview> {
+  if (USE_MOCK) {
+    const items = Object.entries(mockResources).flatMap(([entryId, list]) =>
+      list
+        .filter((item) => resourceIds.includes(item.id))
+        .map((item) => ({
+          resource_id: item.id,
+          entry_id: Number(entryId),
+          file_name: item.file_name,
+          extension: item.extension,
+          size_bytes: item.size_bytes,
+          availability: item.availability,
+          shared: false,
+          affected_entries: [],
+        })),
+    )
+    return delay({
+      items,
+      has_shared_files: false,
+      total_files: items.length,
+      total_affected_links: 0,
+    })
+  }
+  return request<ResourceDeletePreview>('/resources/delete/preview', {
+    method: 'POST',
+    body: JSON.stringify({ resource_ids: resourceIds }),
+  })
+}
+
+/**
+ * 把所选资源对应的磁盘文件移入**系统回收站**。
+ *
+ * confirmed 必须为 true；存在共享文件时 acknowledge_shared 也必须为 true，
+ * 否则后端分别返回 RESOURCE_DELETE_CONFIRM_REQUIRED / RESOURCE_SHARED_CONFIRM_REQUIRED。
+ */
+export async function deleteResources(
+  payload: ResourceDeleteRequestPayload,
+): Promise<ResourceDeleteResult> {
+  if (USE_MOCK) {
+    const deleted: number[] = []
+    const affected = new Set<number>()
+    for (const [entryId, list] of Object.entries(mockResources)) {
+      for (let index = list.length - 1; index >= 0; index -= 1) {
+        const item = list[index]
+        if (payload.resource_ids.includes(item.id)) {
+          deleted.push(item.id)
+          affected.add(Number(entryId))
+          list.splice(index, 1)
+        }
+      }
+    }
+    return delay({
+      deleted_resource_ids: deleted,
+      affected_entry_ids: [...affected],
+      recycled_count: deleted.length,
+    })
+  }
+  return request<ResourceDeleteResult>('/resources/delete', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }

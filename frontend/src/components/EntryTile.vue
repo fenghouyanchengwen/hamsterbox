@@ -14,8 +14,11 @@ const props = withDefaults(
   defineProps<{
     entry: Entry
     selected?: boolean
+    /** 批量选择模式：右上角显示勾选标记 */
+    selectable?: boolean
+    checked?: boolean
   }>(),
-  { selected: false },
+  { selected: false, selectable: false, checked: false },
 )
 
 const emit = defineEmits<{
@@ -36,7 +39,7 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
 <template>
   <button
     class="tile"
-    :class="{ selected }"
+    :class="{ selected, checked }"
     type="button"
     :title="entry.title"
     @click="emit('select', entry)"
@@ -44,6 +47,9 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
     <div class="cover" :style="coverStyle">
       <span class="initial">{{ initial }}</span>
       <span class="type">{{ typeLabel }}</span>
+      <span v-if="selectable" class="check" :class="{ on: checked }">
+        {{ checked ? '✓' : '' }}
+      </span>
     </div>
     <span class="title">{{ entry.title }}</span>
   </button>
@@ -70,6 +76,32 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
 .tile.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.tile.checked {
+  border-color: var(--accent);
+}
+
+.check {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(255 255 255 / 80%);
+  border-radius: 50%;
+  background: rgb(0 0 0 / 22%);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.check.on {
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .cover {

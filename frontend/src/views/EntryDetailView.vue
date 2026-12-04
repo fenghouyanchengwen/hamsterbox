@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import {
   createResource,
@@ -12,11 +12,12 @@ import {
   updateEntry,
   upsertEntryTag,
 } from '../api/client'
-import { openResource, pickFiles } from '../bridge'
+import { hasBridge, openResource, pickFiles, waitForBridge } from '../bridge'
 import { AVAILABILITY_LABELS, ENTRY_TYPE_OPTIONS, entryTypeLabel } from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import RatingScale from '../components/RatingScale.vue'
+import ResourceDeleteDialog from '../components/ResourceDeleteDialog.vue'
 import TagChip from '../components/TagChip.vue'
 import TagPicker from '../components/TagPicker.vue'
 import type {
@@ -59,6 +60,23 @@ const emit = defineEmits<{
 const resources = ref<Resource[]>([])
 const entryTags = ref<EntryTag[]>([])
 const loading = ref(false)
+
+/**
+ * 能不能调原生文件选择器。
+ *
+ * 只有 PyWebView 窗口里 window.pywebview 才存在；浏览器里 File API 不暴露绝对路径，
+ * 后端又必须存绝对路径，所以在浏览器里这个功能本质上无法工作，只能明确告知用户。
+ *
+ * 注意不能在 setup 里一次性取 hasBridge()：pywebview 注入 api 的时机晚于组件挂载，
+ * 那样会把桌面环境误判成浏览器。这里先取一次，再等 pywebviewready 事件兜底。
+ */
+const bridgeReady = ref(hasBridge())
+
+onMounted(async () => {
+  if (!bridgeReady.value) {
+    bridgeReady.value = await waitForBridge(3000)
+  }
+})
 const errorMessage = ref('')
 const infoMessage = ref('')
 const confirmRemove = ref(false)
@@ -219,22 +237,88 @@ async function removeTag(entryTag: EntryTag) {
 const resourceBusyId = ref<number | null>(null)
 const confirmDetachId = ref<number | null>(null)
 
+/** 删除模式：逐文件勾选后交给 ResourceDeleteDialog 做二次确认 */
+const deleteMode = ref(false)
+const deleteSelected = ref<number[]>([])
+const showDeleteDialog = ref(false)
+
+const allDeleteSelected = computed(
+  () => resources.value.length > 0 && deleteSelected.value.length === resources.value.length,
+)
+
+function toggleDeleteMode(): void {
+  deleteMode.value = !deleteMode.value
+  deleteSelected.value = []
+  confirmDetachId.value = null
+}
+
+function toggleDeleteSelect(resourceId: number): void {
+  deleteSelected.value = deleteSelected.value.includes(resourceId)
+    ? deleteSelected.value.filter((id) => id !== resourceId)
+    : [...deleteSelected.value, resourceId]
+}
+
+function toggleSelectAllForDelete(): void {
+  deleteSelected.value = allDeleteSelected.value
+    ? []
+    : resources.value.map((item) => item.id)
+}
+
+function handleDeleted(): void {
+  showDeleteDialog.value = false
+  deleteMode.value = false
+  deleteSelected.value = []
+  infoMessage.value = '已把所选文件移入系统回收站'
+  void loadAll()
+}
+
 async function addFiles() {
   errorMessage.value = ''
   infoMessage.value = ''
+
+  if (!bridgeReady.value) {
+    errorMessage.value =
+      '添加关联文件需要在桌面窗口中操作：运行 python desktop/launcher.py，在弹出窗口里点「添加文件」。\n' +
+      '浏览器出于安全限制不会暴露文件的真实路径，后端无法保存关联。'
+    return
+  }
+
+  let picked: string[]
   try {
-    const paths = await pickFiles()
-    if (paths.length === 0) {
-      return
-    }
-    for (const path of paths) {
-      // 路径只来自原生选择器；这里仅取文件名用于显示，不拼接路径
-      const fileName = path.split(/[\\/]/).pop() ?? path
-      await createResource(props.entry.id, { path, file_name: fileName })
-    }
-    await loadAll()
+    picked = await pickFiles()
   } catch (error) {
-    errorMessage.value = describeApiError(error, '添加文件失败')
+    errorMessage.value = describeApiError(error, '无法打开文件选择器')
+    return
+  }
+
+  if (picked.length === 0) {
+    infoMessage.value = '没有选择文件'
+    return
+  }
+
+  const added: string[] = []
+  const failed: string[] = []
+  for (const path of picked) {
+    // 路径只来自原生选择器；这里仅取文件名用于显示，不拼接路径
+    const fileName = path.split(/[\\/]/).pop() ?? path
+    try {
+      await createResource(props.entry.id, { path, file_name: fileName })
+      added.push(fileName)
+    } catch (error) {
+      failed.push(`${fileName}：${describeApiError(error, '关联失败')}`)
+    }
+  }
+
+  // 无论成败都刷新一次，让成功的那部分立即显示出来
+  await loadAll()
+
+  if (added.length > 0) {
+    infoMessage.value = `已关联 ${added.length} 个文件`
+  }
+  if (failed.length > 0) {
+    const prefix =
+      added.length > 0 ? `另有 ${failed.length} 个文件未关联：\n` : `${failed.length} 个文件未关联：\n`
+    errorMessage.value = prefix + failed.join('\n')
   }
 }
 
@@ -424,7 +508,37 @@ watch(
       <section class="section">
         <div class="section-head">
           <h3 class="section-title">关联文件</h3>
-          <button class="btn" type="button" @click="addFiles">添加文件</button>
+          <div class="head-actions">
+            <span v-if="!bridgeReady" class="faint" title="需要桌面窗口才能拿到文件真实路径">
+              浏览器中不可用
+            </span>
+            <button
+              class="btn"
+              type="button"
+              :disabled="resources.length === 0"
+              @click="toggleDeleteMode"
+            >
+              {{ deleteMode ? '退出删除' : '删除文件' }}
+            </button>
+            <button class="btn" type="button" @click="addFiles">添加文件</button>
+          </div>
+        </div>
+
+        <div v-if="deleteMode" class="delete-bar">
+          <span class="faint">
+            勾选要删除的文件：已选 {{ deleteSelected.length }} / {{ resources.length }}
+          </span>
+          <button class="link" type="button" @click="toggleSelectAllForDelete">
+            {{ allDeleteSelected ? '全不选' : '全选' }}
+          </button>
+          <button
+            class="btn btn-danger"
+            type="button"
+            :disabled="deleteSelected.length === 0"
+            @click="showDeleteDialog = true"
+          >
+            删除所选（{{ deleteSelected.length }}）
+          </button>
         </div>
 
         <p v-if="loading" class="faint">加载中…</p>
@@ -438,6 +552,13 @@ watch(
         <ul v-else class="resource-list">
           <li v-for="resource in resources" :key="resource.id" class="resource-item">
             <div class="resource-row">
+              <input
+                v-if="deleteMode"
+                type="checkbox"
+                :checked="deleteSelected.includes(resource.id)"
+                :aria-label="`选择 ${resource.file_name}`"
+                @change="toggleDeleteSelect(resource.id)"
+              />
               <div class="resource-main">
                 <span class="resource-name" :title="resource.file_name">
                   {{ resource.file_name }}
@@ -518,6 +639,13 @@ watch(
         </div>
       </template>
     </footer>
+
+    <ResourceDeleteDialog
+      v-if="showDeleteDialog"
+      :resource-ids="deleteSelected"
+      @close="showDeleteDialog = false"
+      @done="handleDeleted"
+    />
   </div>
 </template>
 
@@ -527,6 +655,40 @@ watch(
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.delete-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+}
+
+.delete-bar .faint {
+  color: var(--danger-ink);
+}
+
+.link {
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.link:hover {
+  background: var(--accent-soft);
 }
 
 .header {
