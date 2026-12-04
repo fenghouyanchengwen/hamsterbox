@@ -441,3 +441,42 @@
 | 第 3–4 周 | T6-10、T6-11 分享包界面、T6-12 设置页 | Alpha 二 |
 
 **关键路径**：T6-01 是所有任务的前置，一天都不能拖。T6-07 被成员四卡着，建议第一天就在群里催，并且先按契约把界面写好、用 mock 跑通。
+
+---
+
+## 5　Beta 一阶段完成记录（2026-12-04）
+
+计划文档表 6 给成员六的三项：删除确认流程、回收站界面、批量选择交互。
+
+| 项 | 交付物 | 状态 |
+|---|---|---|
+| 删除确认流程 | `components/ResourceDeleteDialog.vue` + 详情页删除模式（逐文件勾选、全选、二次确认） | ✅ |
+| 回收站界面 | `views/RecycleBinView.vue`（侧栏新增「回收站」） | ✅ |
+| 批量选择交互 | 列表「批量」模式 + `components/BatchTagDialog.vue`（批量打标签、批量移出库） | ✅ |
+| 最近删除记录 | `utils/recycleLog.ts`（本机日志，20 批上限） | ✅ |
+
+对接的接口：`POST /api/resources/delete/preview`、`POST /api/resources/delete`；
+错误码 `RESOURCE_DELETE_CONFIRM_REQUIRED`(400)、`RESOURCE_SHARED_CONFIRM_REQUIRED`(409) 都有针对性提示。
+
+后端**没有**回收站列表/恢复接口，所以「回收站界面」是说明 + 最近删除记录 + 系统回收站恢复指引，
+页面上明确写了"回收站由 Windows 管理，仓鼠盒不维护列表"。
+
+验证：`vue-tsc` 0 错误；`vite build` JS 139.07 kB（gzip 49.54 kB）；
+四个新组件 SSR 渲染无异常；安全删除链路 **17 项全通过**（含共享文件检测与两种确认错误码）。
+
+**未做**（超出 Beta 一范围或依赖他人）：回收站恢复、条目级批量接口、缩略图。
+
+**跨模块问题**（记录给对应负责人，我没有改动）：`backend/app/adapters/bridge.py` 的
+`list(result)` 会把单路径拆成字符；`desktop/launcher.py` 端口被占用时抛原始 traceback。
+详见 `docs/m6-test-report.md` 第八节。
+
+### 界面调整（同日）
+
+| 项 | 改动 | 文件 |
+|---|---|---|
+| 侧栏 | 只列分类，点击展开标签；分类与标签都按拼音首字母排序；选中标签自动展开所在分类 | `App.vue` |
+| 标签按钮 | 分类颜色从"小圆点"改为**整个按钮的左半圆** | `TagChip.vue`、`TagPicker.vue` |
+| 评分 | 10 个数字方块 → **五颗星形的十分控件**（每颗左右各一档） | `RatingScale.vue` |
+
+半星最初用 `width: 50%` 裁剪不生效（`inset: 0` 的 left/right 把宽度约束死），
+改用 `clip-path: inset(0 50% 0 0)` 后正确。验证方式为无头 Edge 截图 + 像素统计。

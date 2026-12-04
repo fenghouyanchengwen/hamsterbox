@@ -18,8 +18,12 @@ const props = withDefaults(
   defineProps<{
     entry: Entry
     selected?: boolean
+    /** 批量选择模式：显示勾选框，点击卡片等于勾选 */
+    selectable?: boolean
+    /** 批量模式下是否已勾选 */
+    checked?: boolean
   }>(),
-  { selected: false },
+  { selected: false, selectable: false, checked: false },
 )
 
 const emit = defineEmits<{
@@ -40,7 +44,20 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
 </script>
 
 <template>
-  <article class="card" :class="{ selected }" @click="emit('select', entry)">
+  <article
+    class="card"
+    :class="{ selected, selectable, checked }"
+    @click="emit('select', entry)"
+  >
+    <input
+      v-if="selectable"
+      class="pick"
+      type="checkbox"
+      :checked="checked"
+      :aria-label="`选择 ${entry.title}`"
+      @click.stop
+      @change="emit('select', entry)"
+    />
     <div class="cover" :style="coverStyle">
       <span class="cover-initial">{{ coverInitial }}</span>
     </div>
@@ -78,6 +95,23 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
 .card.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.card.checked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.card.selectable {
+  cursor: pointer;
+}
+
+.pick {
+  flex: none;
+  align-self: center;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
 }
 
 .cover {

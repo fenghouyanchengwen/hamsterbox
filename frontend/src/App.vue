@@ -8,6 +8,7 @@ import { USE_MOCK } from './config'
 import type { Entry, Tag, TagCategory, TagRef } from './types/api'
 import EntryDetailView from './views/EntryDetailView.vue'
 import LibraryView from './views/LibraryView.vue'
+import RecycleBinView from './views/RecycleBinView.vue'
 import SettingsView from './views/SettingsView.vue'
 
 /**
@@ -18,7 +19,7 @@ import SettingsView from './views/SettingsView.vue'
  * 其余组件通过 props 拿、通过事件报。
  */
 
-type Pane = 'library' | 'settings'
+type Pane = 'library' | 'recycle' | 'settings'
 
 const pane = ref<Pane>('library')
 const selectedEntry = ref<Entry | null>(null)
@@ -66,13 +67,44 @@ const tagRefs = computed<TagRef[]>(() => {
   }))
 })
 
-/** 侧栏按分类分组显示标签 */
-const groupedTags = computed(() =>
-  categories.value.map((category) => ({
-    category,
-    tags: tagRefs.value.filter((tag) => tag.category_id === category.id),
-  })),
+/**
+ * 侧栏只列分类，点开才显示该分类下的标签。
+ *
+ * 排序用 `localeCompare(..., 'zh-Hans-CN')`，中文按拼音首字母排，英文按字母排，
+ * 这样"内容题材 / 进度与状态 / 未分类标签"不会因为插入顺序而忽上忽下。
+ */
+const collator = new Intl.Collator('zh-Hans-CN')
+
+const sortedCategories = computed(() =>
+  [...categories.value].sort((left, right) => collator.compare(left.name, right.name)),
 )
+
+/** 分类 id → 该分类下按首字母排序的标签 */
+function tagsOf(categoryId: number): TagRef[] {
+  return tagRefs.value
+    .filter((tag) => tag.category_id === categoryId)
+    .sort((left, right) => collator.compare(left.name, right.name))
+}
+
+/** 当前展开了哪些分类；默认全部收起 */
+const expandedCategoryIds = ref<number[]>([])
+
+function isExpanded(categoryId: number): boolean {
+  return expandedCategoryIds.value.includes(categoryId)
+}
+
+function toggleCategory(categoryId: number): void {
+  expandedCategoryIds.value = isExpanded(categoryId)
+    ? expandedCategoryIds.value.filter((id) => id !== categoryId)
+    : [...expandedCategoryIds.value, categoryId]
+}
+
+/** 某个分类下是否有被选中的标签，用于给分类行加高亮 */
+function hasSelectedTag(categoryId: number): boolean {
+  return selectedTagIds.value.some((tagId) =>
+    tagRefs.value.some((tag) => tag.id === tagId && tag.category_id === categoryId),
+  )
+}
 
 const backendLabel = computed(() => {
   if (backendStatus.value === 'checking') {
@@ -83,9 +115,18 @@ const backendLabel = computed(() => {
 
 /** 点在已选中的标签上就是取消筛选，所以用"切换"而不是"添加" */
 function toggleTag(tagId: number) {
-  selectedTagIds.value = selectedTagIds.value.includes(tagId)
-    ? selectedTagIds.value.filter((id) => id !== tagId)
-    : [...selectedTagIds.value, tagId]
+  const willSelect = !selectedTagIds.value.includes(tagId)
+  selectedTagIds.value = willSelect
+    ? [...selectedTagIds.value, tagId]
+    : selectedTagIds.value.filter((id) => id !== tagId)
+
+  // 选中标签时把它所在的分类展开，否则用户会看不到自己刚点的那个标签
+  if (willSelect) {
+    const categoryId = tagRefs.value.find((tag) => tag.id === tagId)?.category_id
+    if (categoryId !== undefined && !isExpanded(categoryId)) {
+      expandedCategoryIds.value = [...expandedCategoryIds.value, categoryId]
+    }
+  }
 }
 
 function selectEntry(entry: Entry) {
@@ -126,6 +167,14 @@ function handleUpdated(entry: Entry) {
         </button>
         <button
           class="nav-item"
+          :class="{ active: pane === 'recycle' }"
+          type="button"
+          @click="pane = 'recycle'"
+        >
+          回收站
+        </button>
+        <button
+          class="nav-item"
           :class="{ active: pane === 'settings' }"
           type="button"
           @click="pane = 'settings'"
@@ -135,27 +184,38 @@ function handleUpdated(entry: Entry) {
       </nav>
 
       <div class="tags-section">
-        <p v-if="categories.length === 0" class="faint">还没有标签</p>
+        <p v-if="categories.length === 0" class="faint">还没有标签分类</p>
 
-        <div v-for="group in groupedTags" :key="group.category.id" class="tag-group">
-          <p class="group-title">
+        <div v-for="category in sortedCategories" :key="category.id" class="category">
+          <button
+            class="category-row"
+            :class="{ expanded: isExpanded(category.id), marked: hasSelectedTag(category.id) }"
+            type="button"
+            :title="isExpanded(category.id) ? '收起该分类' : '展开该分类'"
+            @click="toggleCategory(category.id)"
+          >
             <span
-              class="group-dot"
-              :style="{ backgroundColor: group.category.color ?? 'var(--border-strong)' }"
+              class="category-rail"
+              :style="{ backgroundColor: category.color ?? 'var(--border-strong)' }"
             />
-            {{ group.category.name }}
-          </p>
-          <div v-if="group.tags.length > 0" class="tag-list">
+            <span class="category-name">{{ category.name }}</span>
+            <span class="category-count">{{ tagsOf(category.id).length }}</span>
+            <span class="category-arrow" aria-hidden="true">
+              {{ isExpanded(category.id) ? '▾' : '▸' }}
+            </span>
+          </button>
+
+          <div v-if="isExpanded(category.id)" class="tag-list">
             <TagChip
-              v-for="tag in group.tags"
+              v-for="tag in tagsOf(category.id)"
               :key="tag.id"
               :name="tag.name"
               :color="tag.color"
               :active="selectedTagIds.includes(tag.id)"
               @click="toggleTag(tag.id)"
             />
+            <p v-if="tagsOf(category.id).length === 0" class="faint empty-hint">暂无标签</p>
           </div>
-          <p v-else class="faint empty-hint">暂无标签</p>
         </div>
       </div>
 
@@ -171,6 +231,7 @@ function handleUpdated(entry: Entry) {
       <section class="list-pane">
         <LibraryView
           :tag-refs="tagRefs"
+          :categories="categories"
           :selected-tag-ids="selectedTagIds"
           :selected-id="selectedEntry ? selectedEntry.id : null"
           :refresh-token="refreshToken"
@@ -197,6 +258,10 @@ function handleUpdated(entry: Entry) {
         />
       </section>
     </template>
+
+    <section v-else-if="pane === 'recycle'" class="settings-pane">
+      <RecycleBinView />
+    </section>
 
     <section v-else class="settings-pane">
       <SettingsView @changed="loadTaxonomy" />
@@ -270,36 +335,80 @@ function handleUpdated(entry: Entry) {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 2px;
 }
 
-.tag-group {
+/* 分类行：左侧同样用分类颜色的半圆，整行可点，点开才展开标签 */
+.category {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
-.group-title {
+.category-row {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 4px;
-  color: var(--text-faint);
-  font-size: 12px;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 6px 0 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  text-align: left;
+  overflow: hidden;
 }
 
-.group-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+.category-row:hover {
+  background: var(--panel-alt);
+}
+
+.category-row.expanded {
+  color: var(--text);
+}
+
+/* 有标签在筛选中时给个左侧竖条提示，但不用强调色盖掉分类本身的颜色 */
+.category-row.marked {
+  background: var(--accent-soft);
+}
+
+.category-rail {
   flex: none;
+  width: 8px;
+  align-self: stretch;
+  border-radius: 999px 0 0 999px;
+}
+
+.category-name {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.category-count {
+  align-self: center;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.category-arrow {
+  align-self: center;
+  width: 12px;
+  color: var(--text-faint);
+  font-size: 10px;
+  text-align: center;
 }
 
 .tag-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 0 2px;
+  padding: 2px 4px 6px 10px;
 }
 
 .empty-hint {

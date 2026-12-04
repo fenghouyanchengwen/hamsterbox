@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   clearSearchHistory,
   createEntry,
+  deleteEntry,
   getSearchHistory,
   listEntries,
   recordSearchHistory,
@@ -19,7 +20,8 @@ import FilterBar from '../components/FilterBar.vue'
 import LoadingSkeleton from '../components/LoadingSkeleton.vue'
 import ShareExportDialog from '../components/ShareExportDialog.vue'
 import ShareImportDialog from '../components/ShareImportDialog.vue'
-import type { Entry, EntryType, SortKey, TagRef } from '../types/api'
+import BatchTagDialog from '../components/BatchTagDialog.vue'
+import type { Entry, EntryType, SortKey, TagCategory, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 
 /**
@@ -31,6 +33,8 @@ import { describeApiError } from '../utils/error'
 const props = defineProps<{
   /** 全部标签，已带所属分类的颜色，用于显示筛选条件 */
   tagRefs: TagRef[]
+  /** 标签分类，批量打标签时需要按分类分组 */
+  categories: TagCategory[]
   selectedTagIds: number[]
   selectedId: number | null
   /** 父组件把它加一，本组件就重新拉一次列表（移出库后刷新用） */
@@ -60,6 +64,74 @@ const layout = computed(() => appearance.value.entryLayout)
 
 const showExport = ref(false)
 const showImport = ref(false)
+
+/* ---- 批量选择 ---- */
+
+const batchMode = ref(false)
+const batchSelected = ref<number[]>([])
+const showBatchTag = ref(false)
+const batchBusy = ref(false)
+const batchSummary = ref('')
+const confirmBatchRemove = ref(false)
+
+const allBatchSelected = computed(
+  () => entries.value.length > 0 && batchSelected.value.length === entries.value.length,
+)
+
+function toggleBatchMode(): void {
+  batchMode.value = !batchMode.value
+  batchSelected.value = []
+  batchSummary.value = ''
+  confirmBatchRemove.value = false
+}
+
+function handleEntryClick(entry: Entry): void {
+  if (!batchMode.value) {
+    emit('select', entry)
+    return
+  }
+  batchSelected.value = batchSelected.value.includes(entry.id)
+    ? batchSelected.value.filter((id) => id !== entry.id)
+    : [...batchSelected.value, entry.id]
+}
+
+function toggleSelectAll(): void {
+  batchSelected.value = allBatchSelected.value ? [] : entries.value.map((entry) => entry.id)
+}
+
+function handleBatchTagDone(): void {
+  showBatchTag.value = false
+  batchSummary.value = `已为 ${batchSelected.value.length} 个条目添加标签`
+  void load()
+  emit('changed')
+}
+
+/** 批量移出库：没有批量接口，逐条调用 DELETE，并汇总失败项 */
+async function batchRemove(): Promise<void> {
+  batchBusy.value = true
+  batchSummary.value = ''
+  let ok = 0
+  const failed: string[] = []
+  for (const entryId of batchSelected.value) {
+    try {
+      await deleteEntry(entryId)
+      ok += 1
+    } catch (error) {
+      failed.push(`条目 ${entryId}：${describeApiError(error, '失败')}`)
+    }
+  }
+  batchBusy.value = false
+  confirmBatchRemove.value = false
+  batchSelected.value = []
+  batchMode.value = false
+  batchSummary.value =
+    failed.length === 0 ? `已移出 ${ok} 个条目` : `移出 ${ok} 个，失败 ${failed.length} 个`
+  if (failed.length > 0) {
+    errorMessage.value = failed.join('\n')
+  }
+  await load()
+  emit('changed')
+}
 
 function handleImported(): void {
   showImport.value = false
@@ -222,6 +294,9 @@ async function submitForm() {
         </p>
       </div>
       <div class="header-actions">
+        <button class="btn" :class="{ 'btn-primary': batchMode }" type="button" @click="toggleBatchMode">
+          {{ batchMode ? '退出批量' : '批量' }}
+        </button>
         <button class="btn" type="button" @click="showExport = true">导出</button>
         <button class="btn" type="button" @click="showImport = true">导入</button>
         <button class="btn btn-primary" type="button" @click="openForm">新建条目</button>
@@ -289,7 +364,9 @@ async function submitForm() {
             :key="entry.id"
             :entry="entry"
             :selected="entry.id === props.selectedId"
-            @select="emit('select', $event)"
+            :selectable="batchMode"
+            :checked="batchSelected.includes(entry.id)"
+            @select="handleEntryClick"
           />
         </template>
         <template v-else>
@@ -298,10 +375,48 @@ async function submitForm() {
             :key="entry.id"
             :entry="entry"
             :selected="entry.id === props.selectedId"
-            @select="emit('select', $event)"
+            :selectable="batchMode"
+            :checked="batchSelected.includes(entry.id)"
+            @select="handleEntryClick"
           />
         </template>
       </div>
+    </div>
+
+    <!-- 批量操作条 -->
+    <div v-if="batchMode" class="batch-bar">
+      <span class="faint">已选 {{ batchSelected.length }} / {{ entries.length }}</span>
+      <button class="link" type="button" @click="toggleSelectAll">
+        {{ allBatchSelected ? '全不选' : '全选' }}
+      </button>
+      <span v-if="batchSummary" class="batch-summary">{{ batchSummary }}</span>
+      <span class="spacer" />
+      <button
+        class="btn"
+        type="button"
+        :disabled="batchSelected.length === 0"
+        @click="showBatchTag = true"
+      >
+        批量打标签
+      </button>
+      <button
+        v-if="!confirmBatchRemove"
+        class="btn btn-danger"
+        type="button"
+        :disabled="batchSelected.length === 0"
+        @click="confirmBatchRemove = true"
+      >
+        批量移出库
+      </button>
+      <template v-else>
+        <span class="danger-text">确认移出这 {{ batchSelected.length }} 个条目？只删记录，不删文件。</span>
+        <button class="btn" type="button" :disabled="batchBusy" @click="confirmBatchRemove = false">
+          取消
+        </button>
+        <button class="btn btn-danger" type="button" :disabled="batchBusy" @click="batchRemove">
+          {{ batchBusy ? '处理中…' : '确认移出' }}
+        </button>
+      </template>
     </div>
 
     <ShareExportDialog v-if="showExport" :entries="entries" @close="showExport = false" />
@@ -309,6 +424,14 @@ async function submitForm() {
       v-if="showImport"
       @close="showImport = false"
       @imported="handleImported"
+    />
+    <BatchTagDialog
+      v-if="showBatchTag"
+      :entry-ids="batchSelected"
+      :tags="tagRefs"
+      :categories="categories"
+      @close="showBatchTag = false"
+      @done="handleBatchTagDone"
     />
   </div>
 </template>
@@ -325,13 +448,20 @@ async function submitForm() {
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
 
+/* 标题区允许收缩；窗口窄时让按钮整行下移，而不是把标题挤成两行 */
+.heading {
+  min-width: 0;
+}
+
 .heading-title {
   font-size: 16px;
+  white-space: nowrap;
 }
 
 .mock-badge {
@@ -390,5 +520,44 @@ async function submitForm() {
   display: flex;
   gap: 6px;
   flex: none;
+}
+
+/* ---- 批量操作条 ---- */
+
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: 12.5px;
+}
+
+.batch-summary {
+  color: var(--success-ink);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.danger-text {
+  color: var(--danger-ink);
+}
+
+.link {
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.link:hover {
+  background: var(--panel);
 }
 </style>

@@ -83,8 +83,8 @@ const groups = computed(() => {
           type="button"
           @click="emit('pick', tag.id)"
         >
-          <span class="pick-dot" :style="{ backgroundColor: tag.color ?? 'var(--border-strong)' }" />
-          {{ tag.name }}
+          <span class="pick-rail" :style="{ backgroundColor: tag.color ?? 'var(--border-strong)' }" />
+          <span class="pick-name">{{ tag.name }}</span>
         </button>
       </div>
     </div>
@@ -146,14 +146,16 @@ const groups = computed(() => {
 
 .pick {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 10px 0 0;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--panel);
   color: var(--text);
   font-size: 12px;
+  overflow: hidden;
   transition: border-color 0.15s, background 0.15s;
 }
 
@@ -163,10 +165,15 @@ const groups = computed(() => {
   color: var(--accent);
 }
 
-.pick-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+/* 与侧栏一致：分类颜色占据整个按钮的左半圆 */
+.pick-rail {
   flex: none;
+  width: 10px;
+  align-self: stretch;
+  border-radius: 999px 0 0 999px;
+}
+
+.pick-name {
+  align-self: center;
 }
 </style>
