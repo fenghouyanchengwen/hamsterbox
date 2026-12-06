@@ -1,0 +1,8 @@
+{
+    "name": "Audio Support",
+    "version": "1.0.0",
+    "author": "成员七",
+    "entry_point": "audio_adapter.py",
+    "adapter_class": "AudioAdapter",
+    "description": "纯标准库解析 MP3 与 FLAC 元数据"
+}
