@@ -307,12 +307,20 @@ export interface ShareExportPreview {
   entries: ShareExportSnapshot[]
 }
 
+/** 同摘要的本机候选文件；不含本机路径 */
+export interface ShareResourceCandidate {
+  resource_id: number
+  file_name: string
+  entry_title: string
+}
+
 /** 单个资源在接收端的匹配情况 */
 export interface ShareResourceMatch {
   share_id: string
-  /** matched 自动关联 / missing 未找到 / needs_selection 多个候选 / conflict 冲突 */
+  /** auto_linked 自动关联 / selected 已手动选择 / missing 未找到 / needs_selection 多个候选 / conflict 冲突 */
   status: string
   candidate_count: number
+  candidates: ShareResourceCandidate[]
 }
 
 export interface ShareImportEntryState {

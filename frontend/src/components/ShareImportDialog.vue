@@ -27,6 +27,14 @@ const result = ref<ShareImportResult | null>(null)
 const loading = ref(false)
 const importing = ref(false)
 const errorMessage = ref('')
+/** 资源 share_id → 用户选中的本机候选 resource_id；空字符串表示暂不关联 */
+const resourceChoices = ref<Record<string, string>>({})
+
+const choiceParams = computed(() =>
+  Object.entries(resourceChoices.value)
+    .filter(([, resourceId]) => resourceId !== '')
+    .map(([shareId, resourceId]) => `${shareId}:${resourceId}`),
+)
 
 const newCount = computed(
   () => preview.value?.entries.filter((entry) => entry.status === 'new').length ?? 0,
@@ -45,7 +53,8 @@ const resourceSummary = computed(() => {
     }
   }
   const labels: Record<string, string> = {
-    matched: '可自动关联',
+    auto_linked: '可自动关联',
+    selected: '已手动选择',
     missing: '未找到',
     needs_selection: '多个候选',
     conflict: '冲突',
@@ -60,6 +69,23 @@ function titleOf(index: number, shareId: string): string {
   return fromManifest ?? shareId.slice(0, 8)
 }
 
+/** 包内资源的文件名，用于标注需要手动选择的资源 */
+function resourceNameOf(entryIndex: number, shareId: string): string {
+  const entry = preview.value?.manifest.entries?.[entryIndex] as
+    | { resources?: { share_id: string; file_name: string }[] }
+    | undefined
+  return entry?.resources?.find((item) => item.share_id === shareId)?.file_name ?? shareId.slice(0, 8)
+}
+
+/** 预览里有多个同内容候选、需要用户挑选的资源 */
+function pendingChoices(entryIndex: number) {
+  const entry = preview.value?.entries[entryIndex]
+  if (!entry || entry.status !== 'new') {
+    return []
+  }
+  return entry.resources.filter((item) => item.status === 'needs_selection')
+}
+
 async function onFileChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -70,6 +96,7 @@ async function onFileChange(event: Event): Promise<void> {
   errorMessage.value = ''
   preview.value = null
   result.value = null
+  resourceChoices.value = {}
   loading.value = true
   try {
     const buffer = await file.arrayBuffer()
@@ -90,7 +117,13 @@ async function runImport(): Promise<void> {
   importing.value = true
   errorMessage.value = ''
   try {
-    result.value = await commitShareImport(bytes.value, preview.value.package_sha256)
+    result.value = await commitShareImport(
+      bytes.value,
+      preview.value.package_sha256,
+      [],
+      [],
+      choiceParams.value,
+    )
     emit('imported')
   } catch (error) {
     errorMessage.value = describeApiError(error, '导入失败')
@@ -128,6 +161,23 @@ async function runImport(): Promise<void> {
           <span class="badge" :class="item.status === 'new' ? 'ok' : 'warn'">
             {{ item.status === 'new' ? '新增' : '已存在，将跳过' }}
           </span>
+          <label
+            v-for="resource in pendingChoices(index)"
+            :key="resource.share_id"
+            class="choice"
+          >
+            <span class="faint">{{ resourceNameOf(index, resource.share_id) }} 有多个相同内容的本机文件：</span>
+            <select v-model="resourceChoices[resource.share_id]">
+              <option value="">暂不关联</option>
+              <option
+                v-for="candidate in resource.candidates"
+                :key="candidate.resource_id"
+                :value="String(candidate.resource_id)"
+              >
+                {{ candidate.file_name }}（{{ candidate.entry_title }}）
+              </option>
+            </select>
+          </label>
         </li>
       </ul>
 
@@ -242,9 +292,18 @@ async function runImport(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 7px 10px;
   border-bottom: 1px solid var(--border);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  font-size: 12.5px;
 }
 
 .entry:last-child {

@@ -238,6 +238,63 @@ def test_ambiguous_and_stale_fingerprints_are_reported(libraries, tmp_path):
     assert response.json()["entries"][0]["resources"][0]["status"] == "missing"
 
 
+def test_user_can_choose_between_candidates_with_same_hash(libraries, tmp_path):
+    client, active, (_, receiver) = libraries
+    original = tmp_path / "source.txt"
+    original.write_bytes(b"same content")
+    entry_id = entry_with_file(client, "作品", original)
+    data = client.post("/api/share/export", json={"entry_ids": [entry_id]}).content
+
+    active[0] = receiver
+    first, second = tmp_path / "candidate-a.txt", tmp_path / "candidate-b.txt"
+    for candidate in [first, second]:
+        candidate.write_bytes(original.read_bytes())
+        entry_with_file(client, f"本地{candidate.stem}", candidate)
+    preview = client.post(PREVIEW, content=data, headers=BINARY)
+    assert preview.status_code == 200, preview.text
+    assert str(first) not in preview.text and str(second) not in preview.text
+    resource = preview.json()["entries"][0]["resources"][0]
+    assert resource["status"] == "needs_selection"
+    assert [(item["file_name"], item["entry_title"]) for item in resource["candidates"]] == [
+        ("candidate-a.txt", "本地candidate-a"), ("candidate-b.txt", "本地candidate-b"),
+    ]
+    chosen = resource["candidates"][1]["resource_id"]
+    choice = f"{resource['share_id']}:{chosen}"
+    sha = preview.json()["package_sha256"]
+
+    reviewed = client.post(PREVIEW, params={"resource_choice": choice}, content=data, headers=BINARY)
+    assert reviewed.status_code == 200, reviewed.text
+    planned = reviewed.json()["entries"][0]["resources"][0]
+    assert (planned["status"], planned["candidate_count"]) == ("selected", 1)
+
+    malformed = client.post(PREVIEW, params={"resource_choice": "bad"}, content=data, headers=BINARY)
+    assert malformed.status_code == 422
+    assert malformed.json()["code"] == "SHARE_IMPORT_SELECTION_INVALID"
+    unknown = client.post(
+        IMPORT, params={"preview_sha256": sha, "resource_choice": f"{uuid4()}:{chosen}"},
+        content=data, headers=BINARY,
+    )
+    assert unknown.status_code == 422
+    stale = client.post(
+        IMPORT, params={"preview_sha256": sha, "resource_choice": f"{resource['share_id']}:999999"},
+        content=data, headers=BINARY,
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "SHARE_IMPORT_CONFLICT"
+    with receiver() as session:
+        assert len(session.scalars(select(EntryModel)).all()) == 2
+
+    imported = client.post(
+        IMPORT, params={"preview_sha256": sha, "resource_choice": choice}, content=data, headers=BINARY,
+    )
+    assert imported.status_code == 200, imported.text
+    item = imported.json()["imported"][0]
+    assert item["resources"][0]["status"] == "selected"
+    with receiver() as session:
+        attached = session.scalars(select(ResourceModel).where(ResourceModel.entry_id == item["entry_id"])).one()
+        assert attached.path == str(second.resolve())
+
+
 def test_tag_conflict_rolls_back_batch_and_can_be_resolved_by_category(libraries):
     client, active, (_, receiver) = libraries
     active[0] = receiver

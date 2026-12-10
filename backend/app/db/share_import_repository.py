@@ -25,15 +25,15 @@ class ShareImportRepository:
     def has_resource(self, share_id: str) -> bool:
         return self.session.scalar(select(ResourceModel.id).where(ResourceModel.share_id == share_id)) is not None
 
-    def resource_paths_for_hash(self, digest: str) -> tuple[str, ...]:
+    def resource_candidates_for_hash(self, digest: str) -> tuple[tuple[int, str, str], ...]:
+        """返回正式条目中同摘要资源的 (资源主键, 路径, 条目标题)，按路径和主键排序。"""
         statement = (
-            select(ResourceModel.path)
+            select(ResourceModel.id, ResourceModel.path, EntryModel.title)
             .join(EntryModel, EntryModel.id == ResourceModel.entry_id)
             .where(ResourceModel.sha256 == digest, EntryModel.lifecycle_state == "library")
-            .distinct()
-            .order_by(ResourceModel.path)
+            .order_by(ResourceModel.path, ResourceModel.id)
         )
-        return tuple(self.session.scalars(statement))
+        return tuple((row.id, row.path, row.title) for row in self.session.execute(statement))
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
