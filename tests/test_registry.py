@@ -177,3 +177,30 @@ def test_readonly_snapshots(populated_registry: TypeRegistry):
     assert isinstance(extensions, tuple)
     assert "jpg" in extensions
     assert ".jpg" not in extensions  # 确保暴露的是归一化后的扩展名
+
+
+# ==========================================
+# 7. 测试只读冲突预检（插件调试工具与 bootstrap 共用同一套判据）
+# ==========================================
+def test_conflicts_readonly(populated_registry: TypeRegistry):
+    class FakeAdapter:
+        extensions = (".mp4", ".new", ".MP4")  # .MP4 与 .mp4 归一化后算同一个
+
+        def detect_type(self, path): ...
+
+        def read_metadata(self, path): ...
+
+        def supports_preview(self): ...
+
+    before_exts = populated_registry.supported_extensions()
+    before_adapters = populated_registry.adapters()
+
+    conflicts = populated_registry.conflicts(FakeAdapter())
+
+    # 只报冲突项、去重、大小写归一；.new 没被占用不应出现
+    assert conflicts == [("mp4", "MockVideoAdapter")]
+
+    # 只读：注册表状态完全没变
+    assert populated_registry.supported_extensions() == before_exts
+    assert populated_registry.adapters() == before_adapters
+    assert populated_registry.for_extension(".new") is None

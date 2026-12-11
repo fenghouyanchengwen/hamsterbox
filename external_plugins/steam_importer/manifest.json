@@ -1,0 +1,8 @@
+{
+    "name": "Steam Game Importer",
+    "version": "1.0.0",
+    "description": "解析 Steam 本地游戏清单文件 (appmanifest_*.acf)",
+    "author": "成员七",
+    "entry_point": "steam_adapter.py",
+    "adapter_class": "SteamAdapter"
+}

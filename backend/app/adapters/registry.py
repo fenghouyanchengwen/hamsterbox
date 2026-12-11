@@ -68,3 +68,23 @@ class TypeRegistry:
     def supported_extensions(self) -> tuple[str, ...]:
         """返回所有已注册扩展名的只读快照（归一化后的格式）"""
         return tuple(self._by_extension.keys())
+
+    def conflicts(self, adapter: FileAdapter) -> list[tuple[str, str]]:
+        """只读预检：返回 [(后缀, 占用者类名)]，不修改任何状态。
+
+        后缀沿用注册表内部形式（小写、不带点），与 supported_extensions() 一致；
+        同一个后缀只报一次。调用方展示时可以自行补点。
+        """
+        conflicts: list[tuple[str, str]] = [] #元素是 (规范化后缀, 占用者类名)
+        seen: set[str] = set() #记录已经检查过的规范化后缀，保证“同一个后缀只报一次”
+
+        for extension in adapter.extensions:
+            normalized = extension.lower().lstrip(".")
+            if not normalized or normalized in seen:#跳过空后缀or如跳过处理过的规范化后缀
+                continue
+            seen.add(normalized)
+            existing = self._by_extension.get(normalized)
+            if existing is not None:
+                conflicts.append((normalized, type(existing).__name__))
+
+        return conflicts
