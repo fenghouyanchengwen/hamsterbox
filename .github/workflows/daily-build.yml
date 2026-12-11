@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "0 1 * * *" # 每天北京时间 09:00
   workflow_dispatch:
+    inputs:
+      release_checks:
+        description: "Compare installer size and verify the same installer on Windows Server 2022"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -72,6 +77,28 @@ jobs:
       - name: Verify installation and database upgrades
         run: python tests/packaging/smoke_installer.py dist/HamsterBox-Setup.exe
 
+      - name: Compare installer compression
+        if: ${{ inputs.release_checks }}
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /DSetupCompression=lzma /FHamsterBox-Setup-baseline "installer\HamsterBox.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Baseline installer compilation failed" }
+          $before = (Get-Item "dist\HamsterBox-Setup-baseline.exe").Length
+          $after = (Get-Item "dist\HamsterBox-Setup.exe").Length
+          $os = Get-CimInstance Win32_OperatingSystem
+          $result = @{ baseline_bytes = $before; optimized_bytes = $after; build_os = $os.Caption; build_number = $os.BuildNumber }
+          $result | ConvertTo-Json | Tee-Object -FilePath installer-size.json
+
+      - name: Upload installer size comparison
+        if: ${{ inputs.release_checks }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-size-comparison
+          path: installer-size.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Archive runnable preview
         id: archive
         shell: pwsh
@@ -99,3 +126,23 @@ jobs:
           path: dist/HamsterBox-Setup.exe
           if-no-files-found: error
           retention-days: 7
+
+  compatibility:
+    name: Verify installer on Windows Server 2022
+    if: ${{ inputs.release_checks }}
+    needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Download installer from the build job
+        uses: actions/download-artifact@v7
+        with:
+          name: HamsterBox-beta-preview-Setup-${{ github.sha }}
+          path: dist
+      - name: Install smoke-test dependencies
+        run: python -m pip install -r backend/requirements.txt "pyinstaller>=6.11,<7"
+      - name: Verify installation and database upgrades
+        run: python tests/packaging/smoke_installer.py dist/HamsterBox-Setup.exe
