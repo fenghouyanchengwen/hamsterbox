@@ -26,6 +26,8 @@ class ShareImportConflictError(CodedApplicationError):
 
 @dataclass(frozen=True)
 class VerifiedFile:
+    resource_id: int
+    entry_title: str
     path: Path
     size: int
     mtime_ns: int
@@ -43,6 +45,15 @@ class ResourceMatch:
             "share_id": self.share_id,
             "status": self.status,
             "candidate_count": len(self.candidates),
+            # 只给出本机资源主键、文件名和所属条目标题，供用户挑选；不返回本机路径。
+            "candidates": [
+                {
+                    "resource_id": candidate.resource_id,
+                    "file_name": candidate.path.name,
+                    "entry_title": candidate.entry_title,
+                }
+                for candidate in self.candidates
+            ],
         }
 
 
@@ -64,6 +75,22 @@ def _tag_categories(repository: ShareImportRepository, entries: list[dict], assi
     return targets
 
 
+def _resource_choices(entries: list[dict], choices: list[str]) -> dict[str, int]:
+    known = {resource["share_id"] for entry in entries for resource in entry["resources"]}
+    selected = {}
+    for choice in choices:
+        ref, _, resource = choice.partition(":")
+        try:
+            ref = str(UUID(ref))
+            resource_id = int(resource)
+        except ValueError as exc:
+            raise ShareImportSelectionError("资源候选选择格式无效") from exc
+        if ref not in known or ref in selected or not 0 < resource_id < 2**63:
+            raise ShareImportSelectionError("资源或候选文件无效，或资源选择重复")
+        selected[ref] = resource_id
+    return selected
+
+
 def _ratings(entry: dict, categories: dict[str, int], default_category: int | None) -> tuple[dict, list[str]]:
     names = {tag["tag_ref"]: tag["name"].strip() for tag in entry["tags"]}
     ratings = {}
@@ -81,20 +108,28 @@ def _ratings(entry: dict, categories: dict[str, int], default_category: int | No
 
 def _verified_candidates(repository: ShareImportRepository, digest: str) -> tuple[VerifiedFile, ...]:
     verified = {}
-    for path in repository.resource_paths_for_hash(digest):
+    for resource_id, path, entry_title in repository.resource_candidates_for_hash(digest):
         if not Path(path).is_absolute():
             continue
         try:
             resolved = Path(path).resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if resolved in verified:
+            continue
+        try:
             size, mtime_ns, current_digest = fingerprint_file(str(resolved))
         except (OSError, RuntimeError, ShareExportError):
             continue
         if current_digest == digest:
-            verified[resolved] = VerifiedFile(resolved, size, mtime_ns, digest)
+            verified[resolved] = VerifiedFile(resource_id, entry_title, resolved, size, mtime_ns, digest)
     return tuple(verified.values())
 
 
-def _resource_matches(repository: ShareImportRepository, entries: list[dict]) -> dict[str, list[ResourceMatch]]:
+def _resource_matches(
+    repository: ShareImportRepository, entries: list[dict], choices: dict[str, int] | None = None,
+) -> dict[str, list[ResourceMatch]]:
+    choices = choices or {}
     candidates_by_digest = {}
     by_entry = {}
     for entry in entries:
@@ -113,6 +148,19 @@ def _resource_matches(repository: ShareImportRepository, entries: list[dict]) ->
             candidates = candidates_by_digest[digest]
             if resource["size_bytes"] is not None:
                 candidates = tuple(candidate for candidate in candidates if candidate.size == resource["size_bytes"])
+            if share_id in choices:
+                chosen = next(
+                    (candidate for candidate in candidates if candidate.resource_id == choices[share_id]), None,
+                )
+                if chosen is None:
+                    raise ShareImportConflictError("所选本地文件已不是该资源的有效候选，请重新预览")
+                if chosen.path in used_paths:
+                    status = "conflict"
+                else:
+                    status = "selected"
+                    used_paths.add(chosen.path)
+                matches.append(ResourceMatch(share_id, status, (chosen,)))
+                continue
             if len(candidates) != 1:
                 status = "needs_selection" if candidates else "missing"
             elif candidates[0].path in used_paths:
@@ -125,12 +173,15 @@ def _resource_matches(repository: ShareImportRepository, entries: list[dict]) ->
     return by_entry
 
 
-def preview_import(repository: ShareImportRepository, data: bytes, assignments: list[str]) -> dict:
+def preview_import(
+    repository: ShareImportRepository, data: bytes, assignments: list[str], choices: list[str] | None = None,
+) -> dict:
     package = preview_share_package(data)
     entries = package.manifest["entries"]
     categories = _tag_categories(repository, entries, assignments)
+    selected_files = _resource_choices(entries, choices or [])
     default = repository.categories.find_by_system_key("uncategorized")
-    matches = _resource_matches(repository, entries)
+    matches = _resource_matches(repository, entries, selected_files)
     return {
         "package_sha256": sha256(data).hexdigest(),
         "manifest": package.manifest,
@@ -153,7 +204,7 @@ def _write_resources(
 ) -> list[dict]:
     results = []
     for match in matches:
-        if match.status == "auto_linked":
+        if match.status in ("auto_linked", "selected"):
             file = match.candidates[0]
             if repository.has_resource(match.share_id):
                 match = ResourceMatch(match.share_id, "conflict")
@@ -183,6 +234,7 @@ def import_package(
     preview_sha256: str,
     selected: list[UUID],
     assignments: list[str],
+    choices: list[str] | None = None,
 ) -> dict:
     if sha256(data).hexdigest() != preview_sha256:
         raise ShareImportConflictError("分享包在预览后发生变化，请重新预览")
@@ -192,8 +244,9 @@ def import_package(
     if len(selected_ids) != len(selected) or selected_ids - {entry["share_id"] for entry in entries}:
         raise ShareImportSelectionError("所选条目重复或不属于当前分享包")
     selected_entries = [entry for entry in entries if not selected_ids or entry["share_id"] in selected_ids]
+    selected_files = _resource_choices(entries, choices or [])
     pending = [entry for entry in selected_entries if not repository.has_entry(entry["share_id"])]
-    matches = _resource_matches(repository, pending)
+    matches = _resource_matches(repository, pending, selected_files)
 
     now = datetime.now(timezone.utc)
     imported, skipped = [], []
