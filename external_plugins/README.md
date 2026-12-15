@@ -14,7 +14,7 @@ data/plugins/
     ├── manifest.json         # 插件配置清单 (必须)
     └── archive_adapter.py    # 插件入口代码 (命名应与配置一致)
 ```
-可以参考项目根目录下的 plugins/1/ 文件夹，里面提供了一个完整的“压缩包解析插件”参考。测试时，只需将整个文件夹移动到 data/plugins/ 下即可。
+可以参考项目根目录下的 external_plugins/archive_support/ 文件夹，里面提供了一个完整的“压缩包解析插件”参考。测试时，只需将整个文件夹移动到 data/plugins/ 下即可。
 
 ## 2. 配置文件规范 (manifest.json)
 manifest.json 是插件的“说明书”，主程序在加载代码前会先读取它。请确保包含以下必填字段：
@@ -72,6 +72,7 @@ read_metadata 内部必须使用 try-except Exception 包裹所有解析逻辑�
 数据库不接受插件自定义的类型，必须将结果映射到主程序支持的现有 EntryType 枚举中
 ## 测试与调试
 将编写好的插件文件夹放入 data/plugins/ 目录。
+现在有 --registry/--file/--init 可以先用工具自查
 
 启动仓鼠盒主程序。
 

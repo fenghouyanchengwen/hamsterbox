@@ -24,6 +24,7 @@
 | `member6-alpha2-test-report.md` | 成员六界面、构建与桌面桥接测试报告 | 成员六 |
 | `member7-alpha-stage-report.md` | 成员七扩展适配与桥接阶段报告 | 成员七 |
 | `member8-alpha-stage-test-report.md` | 成员八 CI、构建、安装与场景测试报告 | 成员八 |
+| `member8-beta2-test-report.md` | 成员八 Beta 二阶段性能、安装兼容性及压缩对照 | 成员八 |
 | `team-alpha-stage-test-report.md` | 团队成员测试证据归一化与 Alpha 出口判断 | 团队 |
 | `share-package-spec.md` | 分享包 `.hbox` 格式与字段 | 成员五 |
 | `share-package-v1.schema.json` | 分享包 JSON Schema | 成员五 |

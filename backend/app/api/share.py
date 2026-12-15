@@ -86,10 +86,11 @@ async def preview_package_import(
     response: Response,
     data: bytes = Depends(read_share_upload),
     tag_category: list[str] = Query(default_factory=list),
+    resource_choice: list[str] = Query(default_factory=list),
     repository: ShareImportRepository = Depends(get_share_import_repository),
 ) -> dict:
     response.headers["Cache-Control"] = "no-store"
-    return await run_in_threadpool(preview_import, repository, data, tag_category)
+    return await run_in_threadpool(preview_import, repository, data, tag_category, resource_choice)
 
 
 @router.post("/import", openapi_extra=SHARE_UPLOAD_BODY)
@@ -98,10 +99,11 @@ async def commit_package_import(
     preview_sha256: str = Query(pattern=r"^[0-9a-f]{64}$"),
     entry_share_id: list[UUID] = Query(default_factory=list),
     tag_category: list[str] = Query(default_factory=list),
+    resource_choice: list[str] = Query(default_factory=list),
     data: bytes = Depends(read_share_upload),
     repository: ShareImportRepository = Depends(get_share_import_repository),
 ) -> dict:
     response.headers["Cache-Control"] = "no-store"
     return await run_in_threadpool(
-        import_package, repository, data, preview_sha256, entry_share_id, tag_category,
+        import_package, repository, data, preview_sha256, entry_share_id, tag_category, resource_choice,
     )

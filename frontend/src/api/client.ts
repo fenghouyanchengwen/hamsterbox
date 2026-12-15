@@ -797,13 +797,16 @@ export async function exportSharePackage(entryIds: number[]): Promise<Blob> {
  * 预览导入：只读，不写库。
  *
  * tagCategories 形如 `${tag_ref}:${category_id}`，不传则导入到系统「未分类标签」。
+ * resourceChoices 形如 `${resource_share_id}:${候选 resource_id}`，用于多个同摘要候选时手动选择。
  */
 export async function previewShareImport(
   data: ArrayBuffer,
   tagCategories: string[] = [],
+  resourceChoices: string[] = [],
 ): Promise<ShareImportPreview> {
   const query = new URLSearchParams()
   tagCategories.forEach((item) => query.append('tag_category', item))
+  resourceChoices.forEach((item) => query.append('resource_choice', item))
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return uploadBinary<ShareImportPreview>(`/share/import/preview${suffix}`, data)
 }
@@ -818,11 +821,13 @@ export async function commitShareImport(
   previewSha256: string,
   entryShareIds: string[] = [],
   tagCategories: string[] = [],
+  resourceChoices: string[] = [],
 ): Promise<ShareImportResult> {
   const query = new URLSearchParams()
   query.set('preview_sha256', previewSha256)
   entryShareIds.forEach((id) => query.append('entry_share_id', id))
   tagCategories.forEach((item) => query.append('tag_category', item))
+  resourceChoices.forEach((item) => query.append('resource_choice', item))
   return uploadBinary<ShareImportResult>(`/share/import?${query.toString()}`, data)
 }
 
