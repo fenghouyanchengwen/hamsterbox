@@ -39,6 +39,7 @@ import {
   type ShareExportPreview,
   type ShareImportPreview,
   type ShareImportResult,
+  type StatsOverview,
   type Tag,
   type TagCategory,
   type TagCategoryCreatePayload,
@@ -285,6 +286,21 @@ export async function clearSearchHistory(): Promise<void> {
     return
   }
   await request<void>('/search-history', { method: 'DELETE' })
+}
+
+/** 统计看板：条目、资源与空间占用分布 */
+export async function getStatsOverview(): Promise<StatsOverview> {
+  if (USE_MOCK) {
+    return {
+      total_entries: 0,
+      total_resources: 0,
+      total_size_bytes: 0,
+      missing_resources: 0,
+      by_type: [],
+      by_tag: [],
+    }
+  }
+  return request<StatsOverview>('/stats')
 }
 
 /** 条目详情，响应里已带 resources（EntryDetail），无需再调资源列表 */

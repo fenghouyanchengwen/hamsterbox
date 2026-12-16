@@ -397,3 +397,24 @@ export interface ResourceDeleteResult {
   /** 实际移入系统回收站的文件数 */
   recycled_count: number
 }
+
+export interface TypeStat {
+  type: EntryType
+  count: number
+  size_bytes: number
+}
+
+export interface TagStat {
+  tag_id: number
+  name: string
+  count: number
+}
+
+export interface StatsOverview {
+  total_entries: number
+  total_resources: number
+  total_size_bytes: number
+  missing_resources: number
+  by_type: TypeStat[]
+  by_tag: TagStat[]
+}
