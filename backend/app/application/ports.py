@@ -237,3 +237,17 @@ class AppSettingRepository(Protocol):
 
     def set(self, key: str, value: str) -> AppSettingRecord:
         ...
+
+
+class StatsRepository(Protocol):
+    def entries_by_type(self) -> list[tuple[str, int]]:
+        ...
+
+    def size_by_type(self) -> dict[str, int]:
+        ...
+
+    def tags_by_count(self, limit: int = 20) -> list[tuple[int, str, int]]:
+        ...
+
+    def resource_summary(self) -> tuple[int, int, int]:
+        ...
