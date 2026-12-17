@@ -10,6 +10,7 @@ import EntryDetailView from './views/EntryDetailView.vue'
 import LibraryView from './views/LibraryView.vue'
 import RecycleBinView from './views/RecycleBinView.vue'
 import SettingsView from './views/SettingsView.vue'
+import StatsView from './views/StatsView.vue'
 
 /**
  * 应用外壳：侧栏 + 列表 + 详情 三栏。
@@ -19,7 +20,7 @@ import SettingsView from './views/SettingsView.vue'
  * 其余组件通过 props 拿、通过事件报。
  */
 
-type Pane = 'library' | 'recycle' | 'settings'
+type Pane = 'library' | 'recycle' | 'settings' | 'stats'
 
 const pane = ref<Pane>('library')
 const selectedEntry = ref<Entry | null>(null)
@@ -181,6 +182,14 @@ function handleUpdated(entry: Entry) {
         >
           设置
         </button>
+        <button
+          class="nav-item"
+          :class="{ active: pane === 'stats' }"
+          type="button"
+          @click="pane = 'stats'"
+        >
+          统计
+        </button>
       </nav>
 
       <div class="tags-section">
@@ -261,6 +270,10 @@ function handleUpdated(entry: Entry) {
 
     <section v-else-if="pane === 'recycle'" class="settings-pane">
       <RecycleBinView />
+    </section>
+
+    <section v-else-if="pane === 'stats'" class="settings-pane">
+      <StatsView />
     </section>
 
     <section v-else class="settings-pane">

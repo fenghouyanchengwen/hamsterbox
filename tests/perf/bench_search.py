@@ -25,7 +25,9 @@ from app.db.models import EntryModel, EntryTagModel, TagCategoryModel, TagModel
 from app.domain.search import EntryQuery, SortKey, TagMode
 
 TOTAL = int(sys.argv[1]) if len(sys.argv) > 1 else 100_000
-DB = os.path.join(tempfile.gettempdir(), "hamsterbox-bench.db")
+DB = os.environ.get("HAMSTERBOX_BENCH_DB") or os.path.join(
+    tempfile.gettempdir(), "hamsterbox-bench.db"
+)
 NOW = datetime(2026, 11, 1, tzinfo=timezone.utc)
 WORDS = ["塞尔达", "传说", "王国之泪", "幻想", "冒险", "战争", "三体", "黑暗森林",
          "原神", "千星", "沙箱", "动作", "解谜", "模拟", "独立", "剧情"]

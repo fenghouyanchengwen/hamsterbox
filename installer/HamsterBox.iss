@@ -1,6 +1,9 @@
 #define MyAppName "HamsterBox"
 #define MyAppVersion "0.3.0"
 #define MyAppExeName "HamsterBox.exe"
+#ifndef SetupCompression
+  #define SetupCompression "lzma2/ultra"
+#endif
 
 [Setup]
 AppId={{B75D8442-5F20-4F61-A2D4-62BD746D3021}
@@ -11,7 +14,7 @@ DefaultGroupName=仓鼠盒
 PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=HamsterBox-Setup
-Compression=lzma
+Compression={#SetupCompression}
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}

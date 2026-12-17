@@ -323,12 +323,20 @@ export interface ShareExportPreview {
   entries: ShareExportSnapshot[]
 }
 
+/** 同摘要的本机候选文件；不含本机路径 */
+export interface ShareResourceCandidate {
+  resource_id: number
+  file_name: string
+  entry_title: string
+}
+
 /** 单个资源在接收端的匹配情况 */
 export interface ShareResourceMatch {
   share_id: string
-  /** matched 自动关联 / missing 未找到 / needs_selection 多个候选 / conflict 冲突 */
+  /** auto_linked 自动关联 / selected 已手动选择 / missing 未找到 / needs_selection 多个候选 / conflict 冲突 */
   status: string
   candidate_count: number
+  candidates: ShareResourceCandidate[]
 }
 
 export interface ShareImportEntryState {
@@ -404,4 +412,25 @@ export interface ResourceDeleteResult {
   affected_entry_ids: number[]
   /** 实际移入系统回收站的文件数 */
   recycled_count: number
+}
+
+export interface TypeStat {
+  type: EntryType
+  count: number
+  size_bytes: number
+}
+
+export interface TagStat {
+  tag_id: number
+  name: string
+  count: number
+}
+
+export interface StatsOverview {
+  total_entries: number
+  total_resources: number
+  total_size_bytes: number
+  missing_resources: number
+  by_type: TypeStat[]
+  by_tag: TagStat[]
 }

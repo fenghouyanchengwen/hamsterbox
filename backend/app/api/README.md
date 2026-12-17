@@ -182,6 +182,6 @@
 |---|---|---|
 | POST | `/api/resources/delete` | 移入系统回收站 |
 | POST | `/api/entries/{entry_id}/resources/batch` | 文件夹批量导入 |
-| GET | `/api/stats` | 类型、标签与空间统计 |
+| GET | `/api/stats` | 类型、标签与空间统计（已完成，详见 [`docs/api/stats.md`](../../../docs/api/stats.md)） |
 | POST | `/api/importers/steam/preview` | Steam 库导入 |
 | POST | `/api/importers/gog/preview` | GOG 库导入 |
