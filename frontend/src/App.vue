@@ -251,7 +251,6 @@ function handleUpdated(entry: Entry) {
           @select="selectEntry"
           @remove-tag="toggleTag"
           @changed="loadTaxonomy"
-          @select-tag="toggleTag"
           @star-mode-change="libraryStarMode = $event"
         />
       </section>

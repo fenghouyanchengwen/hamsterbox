@@ -49,8 +49,6 @@ const emit = defineEmits<{
   (e: 'remove-tag', tagId: number): void
   /** 导入可能新增标签，通知上层刷新分类与标签 */
   (e: 'changed'): void
-  /** 星图空状态里点选标签，复用 App 的标签筛选状态 */
-  (e: 'select-tag', tagId: number): void
   /** 主界面切换列表 / 立体星图 */
   (e: 'star-mode-change', value: boolean): void
 }>()
@@ -79,6 +77,16 @@ function setStarMode(enabled: boolean): void {
   }
   emit('star-mode-change', enabled)
 }
+
+// 星图选项只在勾选标签后出现；标签全被清掉时自动退回普通列表
+watch(
+  () => props.selectedTagIds.length,
+  (count) => {
+    if (count === 0 && props.starMode) {
+      setStarMode(false)
+    }
+  },
+)
 
 const showExport = ref(false)
 const showImport = ref(false)
@@ -319,28 +327,6 @@ async function submitForm() {
         </p>
       </div>
       <div class="header-actions">
-        <div class="view-switch" role="group" aria-label="条目视图切换">
-          <button
-            class="view-btn"
-            :class="{ active: !starMode }"
-            type="button"
-            title="普通列表 / 图标视图（按外观设置）"
-            :aria-pressed="!starMode"
-            @click="setStarMode(false)"
-          >
-            列表
-          </button>
-          <button
-            class="view-btn"
-            :class="{ active: starMode }"
-            type="button"
-            title="多标签立体星图"
-            :aria-pressed="starMode"
-            @click="setStarMode(true)"
-          >
-            星图
-          </button>
-        </div>
         <button
           v-if="!starMode"
           class="btn"
@@ -370,7 +356,20 @@ async function submitForm() {
       @pick-history="pickHistory"
       @clear-history="clearHistory"
       @remove-tag="emit('remove-tag', $event)"
-    />
+    >
+      <template #after-active-tags>
+        <button
+          class="star-toggle"
+          :class="{ active: starMode }"
+          type="button"
+          :title="starMode ? '返回普通列表' : '用当前标签筛选结果生成立体星图'"
+          @click="setStarMode(!starMode)"
+        >
+          <span aria-hidden="true">{{ starMode ? '←' : '✦' }}</span>
+          {{ starMode ? '返回列表' : '立体星图' }}
+        </button>
+      </template>
+    </FilterBar>
 
     <form v-if="showForm" class="create-form" @submit.prevent="submitForm">
       <input v-model="formTitle" class="field" placeholder="标题，例如 三体（全集）" />
@@ -393,14 +392,12 @@ async function submitForm() {
       <StarMesh
         v-if="starMode"
         :selected-tags="activeTags"
-        :all-tags="tagRefs"
         :selected-entry-id="selectedId"
         :keyword="appliedKeyword"
         :types="selectedTypes"
         :rating-min="ratingMin"
         :refresh-token="refreshToken"
         @select="handleEntryClick"
-        @select-tag="emit('select-tag', $event)"
       />
 
       <template v-else>
@@ -598,37 +595,33 @@ async function submitForm() {
   flex: none;
 }
 
-/* 主界面列表 / 星图切换 */
-.view-switch {
+/* 星图入口：放在已选标签那一行的最右侧，仅在有标签筛选时出现 */
+.star-toggle {
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--panel-alt);
-}
-
-.view-btn {
-  padding: 4px 9px;
-  border: 0;
-  border-radius: calc(var(--radius-sm) - 2px);
-  background: transparent;
-  color: var(--text-dim);
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px 11px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-family: inherit;
   font-size: 12px;
   cursor: pointer;
   transition:
     background 0.16s,
-    color 0.16s;
+    color 0.16s,
+    filter 0.16s;
 }
 
-.view-btn:hover {
-  color: var(--text);
+.star-toggle:hover {
+  filter: brightness(1.02);
 }
 
-.view-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+.star-toggle.active {
+  background: var(--accent);
+  color: #fff;
 }
 
 /* ---- 批量操作条 ---- */

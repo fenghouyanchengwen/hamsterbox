@@ -18,7 +18,6 @@ import { describeApiError } from '../utils/error'
 
 const props = defineProps<{
   selectedTags: TagRef[]
-  allTags: TagRef[]
   selectedEntryId: number | null
   keyword: string
   types: EntryType[]
@@ -28,7 +27,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'select', entry: Entry): void
-  (e: 'select-tag', tagId: number): void
 }>()
 
 interface PartialEntry {
@@ -831,22 +829,8 @@ onBeforeUnmount(() => {
     />
 
     <div v-if="!hasTags" class="overlay empty">
-      <p class="empty-title">选择一个标签，开始你的星图</p>
+      <p class="empty-title">请先选择标签</p>
       <p class="empty-sub">星图以所选标签为原点，展示全部匹配（交集）与局部关联的条目。</p>
-      <div v-if="allTags.length > 0" class="empty-tags" role="group" aria-label="选择标签">
-        <button
-          v-for="(tag, index) in allTags"
-          :key="tag.id"
-          type="button"
-          class="empty-tag"
-          :style="{ borderColor: tagColor(tag, index) + '55' }"
-          @click="emit('select-tag', tag.id)"
-        >
-          <span class="tag-dot" :style="{ background: tagColor(tag, index) }" />
-          {{ tag.name }}
-        </button>
-      </div>
-      <p v-else class="empty-sub">还没有标签，请先在标签管理里创建标签。</p>
     </div>
 
     <div v-else-if="errorMessage" class="overlay error">
@@ -952,44 +936,6 @@ onBeforeUnmount(() => {
   color: #8ea0bd;
   font-size: 12px;
   line-height: 1.7;
-}
-
-.empty-tags {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-  max-width: 520px;
-  max-height: 180px;
-  overflow-y: auto;
-  padding: 2px;
-}
-
-.empty-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border: 1px solid rgb(148 163 184 / 30%);
-  border-radius: 999px;
-  background: rgb(148 163 184 / 8%);
-  color: #dce8f8;
-  font-family: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    background 0.18s,
-    border-color 0.18s;
-}
-
-.empty-tag:hover {
-  background: rgb(56 189 248 / 12%);
-}
-
-.tag-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
 }
 
 .overlay-btn {

@@ -110,6 +110,7 @@ function toggleType(type: EntryType) {
         removable
         @remove="emit('remove-tag', tag.id)"
       />
+      <slot name="after-active-tags" />
     </div>
   </div>
 </template>
