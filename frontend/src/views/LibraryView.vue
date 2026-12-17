@@ -366,7 +366,7 @@ async function submitForm() {
           @click="setStarMode(!starMode)"
         >
           <span aria-hidden="true">{{ starMode ? '←' : '✦' }}</span>
-          {{ starMode ? '返回列表' : '立体星图' }}
+          {{ starMode ? '返回列表' : '星图' }}
         </button>
       </template>
     </FilterBar>
