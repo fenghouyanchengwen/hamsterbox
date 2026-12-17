@@ -1,9 +1,14 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
+from app.adapters.cover_store import MAX_COVER_BYTES
 from app.api.dependencies import get_entry_service
 from app.application.entry_service import EntryService
-from app.application.errors import CodedApplicationError, NotFoundError
+from app.application.errors import (
+    CodedApplicationError,
+    EntryCoverTooLargeError,
+    NotFoundError,
+)
 from app.domain.entry import EntryCreate, EntryDetail, EntryRead, EntryUpdate
 
 
@@ -68,6 +73,85 @@ def remove_entry(
 ) -> Response:
     try:
         service.remove_entry(entry_id)
+    except CodedApplicationError:
+        raise
+    except NotFoundError:
+        return not_found_response(entry_id)
+
+    return Response(status_code=204)
+
+
+@router.get("/{entry_id}/cover", response_model=None)
+def get_entry_cover(
+    entry_id: int,
+    request: Request,
+    service: EntryService = Depends(get_entry_service),
+) -> Response:
+    try:
+        cover = service.get_entry_cover(entry_id)
+    except CodedApplicationError:
+        raise
+    except NotFoundError:
+        return not_found_response(entry_id)
+
+    etag = f'"{cover.sha256}"'
+    headers = {
+        "ETag": etag,
+        "Cache-Control": "no-cache",
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+
+    return Response(
+        content=cover.content,
+        media_type=cover.media_type,
+        headers=headers,
+    )
+
+
+@router.put("/{entry_id}/cover", response_model=EntryRead)
+async def upload_entry_cover(
+    entry_id: int,
+    request: Request,
+    service: EntryService = Depends(get_entry_service),
+) -> EntryRead | JSONResponse:
+    raw_length = request.headers.get("content-length")
+    if raw_length is not None:
+        try:
+            if int(raw_length) > MAX_COVER_BYTES:
+                raise EntryCoverTooLargeError(
+                    f"封面图片不能超过 {MAX_COVER_BYTES // (1024 * 1024)} MiB",
+                    details={"max_bytes": MAX_COVER_BYTES},
+                )
+        except ValueError:
+            pass
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_COVER_BYTES:
+            raise EntryCoverTooLargeError(
+                f"封面图片不能超过 {MAX_COVER_BYTES // (1024 * 1024)} MiB",
+                details={"max_bytes": MAX_COVER_BYTES},
+            )
+        chunks.append(chunk)
+
+    try:
+        return service.set_entry_cover(entry_id, b"".join(chunks))
+    except CodedApplicationError:
+        raise
+    except NotFoundError:
+        return not_found_response(entry_id)
+
+
+@router.delete("/{entry_id}/cover", status_code=204, response_model=None)
+def delete_entry_cover(
+    entry_id: int,
+    service: EntryService = Depends(get_entry_service),
+) -> Response:
+    try:
+        service.delete_entry_cover(entry_id)
     except CodedApplicationError:
         raise
     except NotFoundError:

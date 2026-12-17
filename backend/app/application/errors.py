@@ -49,6 +49,27 @@ class InvalidEntryLifecycleError(CodedApplicationError, InvalidStateError):
     status_code = 400
 
 
+class EntryCoverNotFoundError(CodedApplicationError, NotFoundError):
+    """条目未设置封面，或托管封面文件已不存在。"""
+
+    code = "ENTRY_COVER_NOT_FOUND"
+    status_code = 404
+
+
+class EntryCoverInvalidError(CodedApplicationError, ValidationError):
+    """封面内容为空或不是合法的 PNG/JPEG/WebP 图片。"""
+
+    code = "ENTRY_COVER_INVALID"
+    status_code = 422
+
+
+class EntryCoverTooLargeError(CodedApplicationError, ValidationError):
+    """封面体积超出允许上限（5 MiB）。"""
+
+    code = "ENTRY_COVER_TOO_LARGE"
+    status_code = 413
+
+
 class RatingRangeInvalidError(CodedApplicationError, ValidationError):
     code = "RATING_RANGE_INVALID"
     status_code = 422

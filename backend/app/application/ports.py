@@ -53,6 +53,12 @@ class EntryRepository(Protocol):
     def get(self, entry_id: int) -> EntryRead | None:
         ...
 
+    def get_cover_path(self, entry_id: int) -> str | None:
+        ...
+
+    def count_by_cover_path(self, cover_path: str) -> int:
+        ...
+
     def update(
         self,
         entry_id: int,
