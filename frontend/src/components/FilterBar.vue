@@ -97,6 +97,7 @@ function toggleType(type: EntryType) {
       >
         {{ option.label }}
       </button>
+      <slot name="after-types" />
     </div>
 
     <div v-if="activeTags.length > 0" class="active-tags">

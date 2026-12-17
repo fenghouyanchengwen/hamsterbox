@@ -9,7 +9,7 @@ import {
   listEntries,
   recordSearchHistory,
 } from '../api/client'
-import { appearance } from '../appearance'
+import { appearance, setEntryLayout, type EntryLayout } from '../appearance'
 import { USE_MOCK } from '../config'
 import { ENTRY_TYPE_OPTIONS } from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
@@ -78,9 +78,17 @@ function setStarMode(enabled: boolean): void {
   emit('star-mode-change', enabled)
 }
 
-// 星图选项只在勾选标签后出现；标签全被清掉时自动退回普通列表
+/** 列表 / 图标布局切换：主界面入口与设置页共用 appearance.entryLayout */
+function chooseLayout(value: EntryLayout): void {
+  if (props.starMode) {
+    setStarMode(false)
+  }
+  setEntryLayout(value)
+}
+
+// 星图选项只在勾选标签或体裁后出现；两类筛选都清空时自动退回普通列表
 watch(
-  () => props.selectedTagIds.length,
+  () => props.selectedTagIds.length + selectedTypes.value.length,
   (count) => {
     if (count === 0 && props.starMode) {
       setStarMode(false)
@@ -317,7 +325,7 @@ async function submitForm() {
         </h2>
         <p class="faint">
           <template v-if="starMode">
-            <span>点击标签原点放大 · 拖动旋转 · 点击条目查看详情</span>
+            <span>点击原点放大 · 拖动旋转 · 点击条目查看详情</span>
           </template>
           <template v-else>
             <span v-if="loading">加载中…</span>
@@ -327,6 +335,28 @@ async function submitForm() {
         </p>
       </div>
       <div class="header-actions">
+        <div class="view-switch" role="group" aria-label="条目视图布局">
+          <button
+            class="view-btn"
+            :class="{ active: !starMode && layout === 'list' }"
+            type="button"
+            title="列表视图"
+            :aria-pressed="!starMode && layout === 'list'"
+            @click="chooseLayout('list')"
+          >
+            列表
+          </button>
+          <button
+            class="view-btn"
+            :class="{ active: !starMode && layout === 'grid' }"
+            type="button"
+            title="图标视图（封面网格）"
+            :aria-pressed="!starMode && layout === 'grid'"
+            @click="chooseLayout('grid')"
+          >
+            图标
+          </button>
+        </div>
         <button
           v-if="!starMode"
           class="btn"
@@ -357,8 +387,22 @@ async function submitForm() {
       @clear-history="clearHistory"
       @remove-tag="emit('remove-tag', $event)"
     >
+      <template #after-types>
+        <button
+          v-if="activeTags.length === 0 && selectedTypes.length > 0"
+          class="star-toggle"
+          :class="{ active: starMode }"
+          type="button"
+          :title="starMode ? '返回普通列表' : '用当前体裁筛选结果生成立体星图'"
+          @click="setStarMode(!starMode)"
+        >
+          <span aria-hidden="true">{{ starMode ? '←' : '✦' }}</span>
+          {{ starMode ? '返回列表' : '星图' }}
+        </button>
+      </template>
       <template #after-active-tags>
         <button
+          v-if="activeTags.length > 0"
           class="star-toggle"
           :class="{ active: starMode }"
           type="button"
@@ -593,6 +637,39 @@ async function submitForm() {
   align-items: center;
   gap: 6px;
   flex: none;
+}
+
+/* 主界面列表 / 图标布局切换（与设置页共用 appearance.entryLayout） */
+.view-switch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-alt);
+}
+
+.view-btn {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.16s,
+    color 0.16s;
+}
+
+.view-btn:hover {
+  color: var(--text);
+}
+
+.view-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 /* 星图入口：放在已选标签那一行的最右侧，仅在有标签筛选时出现 */

@@ -7,12 +7,13 @@
  *
  * 交互沿用设计原型：
  * - 匀速自转，拖动旋转、滚轮缩放；
- * - 点击标签原点局部放大，相机转到接近平铺的正面视角，避免外圈条目互相遮挡；
+ * - 点击标签/体裁原点局部放大，相机转到接近平铺的正面视角，避免外圈条目互相遮挡；
  * - 点击交集节点或放大后的外圈条目，选中条目交给右侧详情栏。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { listEntries } from '../api/client'
+import { entryTypeLabel } from '../constants/labels'
 import type { Entry, EntryType, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 
@@ -31,11 +32,17 @@ const emit = defineEmits<{
 
 interface PartialEntry {
   entry: Entry
-  matchedTagIds: number[]
+  matchedOriginIds: number[]
+}
+
+interface Origin {
+  id: number
+  name: string
+  color: string
 }
 
 interface HitTarget {
-  type: 'tag' | 'entry'
+  type: 'origin' | 'entry'
   id: number
   x: number
   y: number
@@ -54,13 +61,32 @@ interface FocusLabel {
 
 const FALLBACK_COLORS = ['#38BDF8', '#FB7185', '#A78BFA', '#34D399', '#F59E0B', '#F472B6', '#60A5FA']
 const PAGE_SIZE = 200
+/** 体裁（entry.type）没有后端颜色，给每个类型固定一个星图颜色；负 id 避免与标签 id 冲突 */
+const TYPE_ORIGIN_IDS: Record<EntryType, number> = {
+  game: -1,
+  book: -2,
+  video: -3,
+  audio: -4,
+  image: -5,
+  model: -6,
+  other: -7,
+}
+const TYPE_COLORS: Record<EntryType, string> = {
+  game: '#38BDF8',
+  book: '#A78BFA',
+  video: '#FB7185',
+  audio: '#34D399',
+  image: '#F59E0B',
+  model: '#F472B6',
+  other: '#94A3B8',
+}
 
 const intersections = ref<Entry[]>([])
 const partials = ref<PartialEntry[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
 const truncated = ref(false)
-const focusedTagId = ref<number | null>(null)
+const focusedOriginId = ref<number | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 
 /** 画布动画状态不放进 Vue 响应式，避免 60fps 触发组件更新 */
@@ -83,11 +109,29 @@ let loadSeq = 0
 let rafId = 0
 let disposed = false
 
-const hasTags = computed(() => props.selectedTags.length > 0)
+/**
+ * 星图原点：优先用已选标签；没有标签时用已选体裁（entry.type）。
+ * 这样只勾选体裁筛选时也能进入星图；两者同时选时，体裁仍作为候选过滤器。
+ */
+const origins = computed<Origin[]>(() => {
+  if (props.selectedTags.length > 0) {
+    return props.selectedTags.map((tag, index) => ({
+      id: tag.id,
+      name: tag.name,
+      color: tagColor(tag, index),
+    }))
+  }
+  return props.types.map((type) => ({
+    id: TYPE_ORIGIN_IDS[type],
+    name: entryTypeLabel(type),
+    color: TYPE_COLORS[type],
+  }))
+})
+const hasOrigins = computed(() => origins.value.length > 0)
 const hasData = computed(() => intersections.value.length > 0 || partials.value.length > 0)
 const showLoading = computed(() => loading.value && !hasData.value)
 const showEmptyResult = computed(
-  () => hasTags.value && !loading.value && !errorMessage.value && !hasData.value,
+  () => hasOrigins.value && !loading.value && !errorMessage.value && !hasData.value,
 )
 
 function mulberry32(seed: number): () => number {
@@ -121,9 +165,10 @@ async function load(): Promise<void> {
   const seq = ++loadSeq
   errorMessage.value = ''
   truncated.value = false
-  const tags = [...props.selectedTags]
+  const currentOrigins = origins.value
+  const tagMode = props.selectedTags.length > 0
 
-  if (tags.length === 0) {
+  if (currentOrigins.length === 0) {
     intersections.value = []
     partials.value = []
     loading.value = false
@@ -136,11 +181,15 @@ async function load(): Promise<void> {
 
   try {
     const pages = await Promise.all(
-      tags.map((tag) =>
+      currentOrigins.map((origin, index) =>
         listEntries({
           q: props.keyword || undefined,
-          type: props.types.length > 0 ? [...props.types] : undefined,
-          tag_id: [tag.id],
+          type: tagMode
+            ? props.types.length > 0
+              ? [...props.types]
+              : undefined
+            : [props.types[index]],
+          tag_id: tagMode ? [origin.id] : undefined,
           rating_min: props.ratingMin ?? undefined,
           sort: 'updated_desc',
           page: 1,
@@ -152,10 +201,10 @@ async function load(): Promise<void> {
       return
     }
 
-    // 同一个条目可能同时命中多个所选标签；按出现顺序去重
-    const meta = new Map<number, { entry: Entry; matchedTagIds: number[] }>()
-    for (let i = 0; i < tags.length; i += 1) {
-      const tag = tags[i]
+    // 同一个条目可能同时命中多个标签原点；按出现顺序去重
+    const meta = new Map<number, { entry: Entry; matchedOriginIds: number[] }>()
+    for (let i = 0; i < currentOrigins.length; i += 1) {
+      const origin = currentOrigins[i]
       const page = pages[i]
       if (page.total > page.items.length) {
         truncated.value = true
@@ -163,11 +212,11 @@ async function load(): Promise<void> {
       for (const entry of page.items) {
         const existing = meta.get(entry.id)
         if (existing) {
-          if (!existing.matchedTagIds.includes(tag.id)) {
-            existing.matchedTagIds.push(tag.id)
+          if (!existing.matchedOriginIds.includes(origin.id)) {
+            existing.matchedOriginIds.push(origin.id)
           }
         } else {
-          meta.set(entry.id, { entry, matchedTagIds: [tag.id] })
+          meta.set(entry.id, { entry, matchedOriginIds: [origin.id] })
         }
       }
     }
@@ -175,7 +224,7 @@ async function load(): Promise<void> {
     const nextIntersections: Entry[] = []
     const nextPartials: PartialEntry[] = []
     for (const item of meta.values()) {
-      if (item.matchedTagIds.length === tags.length) {
+      if (item.matchedOriginIds.length === currentOrigins.length) {
         nextIntersections.push(item.entry)
       } else {
         nextPartials.push(item)
@@ -197,8 +246,8 @@ async function load(): Promise<void> {
   }
 }
 
-function setFocusedTag(next: number | null): void {
-  focusedTagId.value = next
+function setFocusedOrigin(next: number | null): void {
+  focusedOriginId.value = next
   if (next !== null) {
     // 聚焦时转到接近平铺（正对 XY 平面）的视角，并把俯仰压平，避免外圈条目互相遮挡
     viewTarget = { yaw: Math.round(cam.yaw / Math.PI) * Math.PI, pitch: 0.02 }
@@ -208,7 +257,7 @@ function setFocusedTag(next: number | null): void {
 }
 
 function resetFocus(): void {
-  setFocusedTag(null)
+  setFocusedOrigin(null)
 }
 
 watch(
@@ -222,10 +271,10 @@ watch(
     ].join('|'),
   () => {
     if (
-      focusedTagId.value !== null &&
-      !props.selectedTags.some((tag) => tag.id === focusedTagId.value)
+      focusedOriginId.value !== null &&
+      !origins.value.some((origin) => origin.id === focusedOriginId.value)
     ) {
-      setFocusedTag(null)
+      setFocusedOrigin(null)
     }
     void load()
   },
@@ -360,16 +409,16 @@ function drawMesh(nowMs: number): void {
       cam.pitch = viewTarget.pitch
       viewTarget = null
     }
-  } else if (!cam.dragging && focusedTagId.value === null) {
+  } else if (!cam.dragging && focusedOriginId.value === null) {
     cam.yaw += dt * 0.009
   }
 
-  const tags = props.selectedTags
-  const focused = focusedTagId.value
+  const originsNow = origins.value
+  const focused = focusedOriginId.value
   const selectedId = props.selectedEntryId
-  const colors = new Map<number, string>()
-  tags.forEach((tag, index) => colors.set(tag.id, tagColor(tag, index)))
-  const colorOf = (tagId: number): string => colors.get(tagId) ?? FALLBACK_COLORS[0]
+  const originColorById = new Map(originsNow.map((origin) => [origin.id, origin.color]))
+  const colorOf = (originId: number): string =>
+    originColorById.get(originId) ?? FALLBACK_COLORS[0]
 
   // 背景
   const bg = ctx.createLinearGradient(0, 0, 0, h)
@@ -411,12 +460,12 @@ function drawMesh(nowMs: number): void {
   const targetFocus = focused !== null ? 1 : 0
   cam.focusAnim += (targetFocus - cam.focusAnim) * 0.1
 
-  const tagRadius = tags.length <= 2 ? 120 : 145
+  const tagRadius = originsNow.length <= 2 ? 120 : 145
   const tagPositions: Record<number, { x: number; y: number; z: number }> = {}
-  tags.forEach((tag, index) => {
-    const angle = (index / tags.length) * Math.PI * 2 - Math.PI / 2
+  originsNow.forEach((origin, index) => {
+    const angle = (index / originsNow.length) * Math.PI * 2 - Math.PI / 2
     const zWave = Math.sin(index * 1.9 + t * 0.4) * 38
-    tagPositions[tag.id] = {
+    tagPositions[origin.id] = {
       x: Math.cos(angle) * tagRadius,
       y: Math.sin(angle) * tagRadius * 0.85,
       z: zWave,
@@ -473,14 +522,14 @@ function drawMesh(nowMs: number): void {
     return { entry, idx: index, proj: project3D(p3.x, p3.y, p3.z, w, h, camera) }
   })
 
-  // 外圈光点：按命中的标签分组
-  const partialsByTag = new Map<number, Entry[]>()
-  for (const tag of tags) {
-    partialsByTag.set(tag.id, [])
+  // 外圈光点：按命中的原点分组
+  const partialsByOrigin = new Map<number, Entry[]>()
+  for (const origin of originsNow) {
+    partialsByOrigin.set(origin.id, [])
   }
   for (const item of partials.value) {
-    for (const tagId of item.matchedTagIds) {
-      partialsByTag.get(tagId)?.push(item.entry)
+    for (const originId of item.matchedOriginIds) {
+      partialsByOrigin.get(originId)?.push(item.entry)
     }
   }
 
@@ -491,13 +540,13 @@ function drawMesh(nowMs: number): void {
     originProj: { sx: number; sy: number; scale: number; depth: number }
     proj: { sx: number; sy: number; scale: number; depth: number }
   }[] = []
-  tags.forEach((tag) => {
-    const origin = tagPositions[tag.id]
+  originsNow.forEach((originItem) => {
+    const origin = tagPositions[originItem.id]
     if (!origin) return
     const len = Math.hypot(origin.x, origin.y) || 1
     const baseAngle = Math.atan2(origin.y / len, origin.x / len)
-    const list = partialsByTag.get(tag.id) ?? []
-    const isFocused = focused === tag.id
+    const list = partialsByOrigin.get(originItem.id) ?? []
+    const isFocused = focused === originItem.id
     list.forEach((entry, index) => {
       const fanSpread =
         list.length === 1 ? 0 : (index - (list.length - 1) / 2) * (isFocused ? 0.44 : 0.34)
@@ -509,7 +558,7 @@ function drawMesh(nowMs: number): void {
         z: origin.z + ((index % 3) - 1) * 26,
       }
       outerNodes.push({
-        tid: tag.id,
+        tid: originItem.id,
         entry,
         isFocused,
         originProj: project3D(origin.x, origin.y, origin.z, w, h, camera),
@@ -602,15 +651,15 @@ function drawMesh(nowMs: number): void {
     }
   }
 
-  // 标签原点 -> 交集节点的细线
+  // 原点 -> 交集节点的细线
   for (const iNode of interNodes) {
-    for (const tag of tags) {
-      const origin = tagPositions[tag.id]
+    for (const originItem of originsNow) {
+      const origin = tagPositions[originItem.id]
       if (!origin) continue
       const tp = project3D(origin.x, origin.y, origin.z, w, h, camera)
-      const isFocused = focused === tag.id
+      const isFocused = focused === originItem.id
       ctx.save()
-      ctx.strokeStyle = colorOf(tag.id)
+      ctx.strokeStyle = colorOf(originItem.id)
       ctx.globalAlpha = isFocused ? 0.3 : 0.13
       ctx.lineWidth = isFocused ? 1.2 : 0.9
       ctx.beginPath()
@@ -621,13 +670,13 @@ function drawMesh(nowMs: number): void {
     }
   }
 
-  // 标签原点（发光球 + 薄环）
-  tags.forEach((tag) => {
-    const origin = tagPositions[tag.id]
+  // 标签 / 体裁原点（发光球 + 薄环）
+  originsNow.forEach((originItem) => {
+    const origin = tagPositions[originItem.id]
     if (!origin) return
-    const color = colorOf(tag.id)
+    const color = colorOf(originItem.id)
     const tp = project3D(origin.x, origin.y, origin.z, w, h, camera)
-    const isFocused = focused === tag.id
+    const isFocused = focused === originItem.id
     const scale = Math.min(1.25, Math.max(0.85, tp.scale))
     const orbR = (isFocused ? 12 : 9) * scale
 
@@ -659,8 +708,16 @@ function drawMesh(nowMs: number): void {
     ctx.fill()
     ctx.restore()
 
-    drawText(ctx, tag.name, tp.sx, tp.sy + orbR + 16, isFocused ? '#FFFFFF' : '#D9E6F7', 12.5, 600)
-    hitTargets.push({ type: 'tag', id: tag.id, x: tp.sx, y: tp.sy, r: orbR + 12 })
+    drawText(
+      ctx,
+      originItem.name,
+      tp.sx,
+      tp.sy + orbR + 16,
+      isFocused ? '#FFFFFF' : '#D9E6F7',
+      12.5,
+      600,
+    )
+    hitTargets.push({ type: 'origin', id: originItem.id, x: tp.sx, y: tp.sy, r: orbR + 12 })
   })
 
   // 交集节点
@@ -759,13 +816,13 @@ function onPointerUp(ev: PointerEvent): void {
   }
   const target = findTarget(ev.clientX, ev.clientY)
   if (!target) {
-    if (focusedTagId.value !== null) {
-      setFocusedTag(null)
+    if (focusedOriginId.value !== null) {
+      setFocusedOrigin(null)
     }
     return
   }
-  if (target.type === 'tag') {
-    setFocusedTag(focusedTagId.value === target.id ? null : target.id)
+  if (target.type === 'origin') {
+    setFocusedOrigin(focusedOriginId.value === target.id ? null : target.id)
   } else if (target.entry) {
     emit('select', target.entry)
   }
@@ -825,12 +882,14 @@ onBeforeUnmount(() => {
     <canvas
       ref="canvasRef"
       class="mesh-canvas"
-      aria-label="立体星图：点击标签原点放大，拖动旋转，滚轮缩放"
+      aria-label="立体星图：点击原点放大，拖动旋转，滚轮缩放"
     />
 
-    <div v-if="!hasTags" class="overlay empty">
-      <p class="empty-title">请先选择标签</p>
-      <p class="empty-sub">星图以所选标签为原点，展示全部匹配（交集）与局部关联的条目。</p>
+    <div v-if="!hasOrigins" class="overlay empty">
+      <p class="empty-title">请先选择标签或体裁</p>
+      <p class="empty-sub">
+        星图以所选标签或体裁为原点，展示全部匹配（交集）与局部关联的条目。
+      </p>
     </div>
 
     <div v-else-if="errorMessage" class="overlay error">
@@ -844,17 +903,17 @@ onBeforeUnmount(() => {
 
     <div v-else-if="showEmptyResult" class="overlay empty">
       <p class="empty-title">当前条件下没有匹配的条目</p>
-      <p class="empty-sub">试试在左侧减少标签，或放宽搜索、类型与评分筛选。</p>
+      <p class="empty-sub">试试在左侧减少标签或体裁，或放宽搜索与评分筛选。</p>
     </div>
 
-    <template v-if="hasTags && !errorMessage && hasData">
+    <template v-if="hasOrigins && !errorMessage && hasData">
       <div class="hud-top">
         <span class="stat">交集 <b>{{ intersections.length }}</b></span>
         <span class="stat">局部 <b>{{ partials.length }}</b></span>
-        <span v-if="truncated" class="stat warn">每个标签仅显示前 {{ PAGE_SIZE }} 条</span>
+        <span v-if="truncated" class="stat warn">每个标签/体裁仅显示前 {{ PAGE_SIZE }} 条</span>
       </div>
       <button
-        v-if="focusedTagId !== null"
+        v-if="focusedOriginId !== null"
         class="reset-btn"
         type="button"
         @click="resetFocus"
@@ -863,15 +922,15 @@ onBeforeUnmount(() => {
       </button>
       <div class="hud-bottom">
         <div class="legend">
-          <span class="lg"><i style="color: #f5b34a; background: #f5b34a" />交集节点：符合全部标签（可点击）</span>
-          <span class="lg"><i style="color: #38bdf8; background: #38bdf8" />外圈光点：仅含该标签（放大后显示名字）</span>
-          <span class="lg"><i style="color: #a78bfa; background: #a78bfa" />标签原点：点击局部放大</span>
+          <span class="lg"><i style="color: #f5b34a; background: #f5b34a" />交集节点：符合全部所选条件（可点击）</span>
+          <span class="lg"><i style="color: #38bdf8; background: #38bdf8" />外圈光点：仅命中部分条件（放大后显示名字）</span>
+          <span class="lg"><i style="color: #a78bfa; background: #a78bfa" />标签 / 体裁原点：点击局部放大</span>
         </div>
         <span class="mesh-hint">
           {{
-            focusedTagId !== null
+            focusedOriginId !== null
               ? '已局部放大：再点原点或「还原全景」返回'
-              : '点击标签原点局部放大 · 拖动旋转 · 滚轮缩放'
+              : '点击原点局部放大 · 拖动旋转 · 滚轮缩放'
           }}
         </span>
       </div>
