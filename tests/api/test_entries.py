@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.adapters.cover_store import LocalCoverStore, MAX_COVER_BYTES
 from app.api.dependencies import get_entry_service, get_search_service
 from app.application.entry_service import EntryService
 from app.application.search_service import SearchService
@@ -16,6 +17,10 @@ from app.db.resource_repository import SqliteResourceRepository
 from app.domain.entry import EntryCreate, EntryType
 from app.main import app
 
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+WEBP_BYTES = b"RIFF\x10\x00\x00\x00WEBP" + b"\x00" * 8
+
 
 @pytest.fixture(autouse=True)
 def clear_overrides():
@@ -23,7 +28,9 @@ def clear_overrides():
     app.dependency_overrides.clear()
 
 
-def make_client() -> tuple[TestClient, EntryService, Session]:
+def make_client(
+    covers_dir: Path | None = None,
+) -> tuple[TestClient, EntryService, Session]:
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -38,7 +45,8 @@ def make_client() -> tuple[TestClient, EntryService, Session]:
     session = session_factory()
     repository = SqliteEntryRepository(session)
     resource_repository = SqliteResourceRepository(session)
-    entry_service = EntryService(repository, resource_repository)
+    cover_store = LocalCoverStore(covers_dir) if covers_dir is not None else None
+    entry_service = EntryService(repository, resource_repository, cover_store=cover_store)
     search_service = SearchService(SqliteEntryQueryRepository(session))
 
     app.dependency_overrides[get_entry_service] = lambda: entry_service
@@ -142,7 +150,8 @@ def test_entry_review_too_long_and_patch_boundary_errors() -> None:
 
 
 def test_entry_cover_path_validation_and_temporary_visibility(tmp_path: Path) -> None:
-    client, entry_service, session = make_client()
+    covers_dir = tmp_path / "covers"
+    client, entry_service, session = make_client(covers_dir=covers_dir)
     try:
         rel_cover = client.post(
             "/api/entries",
@@ -163,7 +172,7 @@ def test_entry_cover_path_validation_and_temporary_visibility(tmp_path: Path) ->
         assert missing_cover.json()["code"] == "RESOURCE_FILE_MISSING"
 
         cover_file = tmp_path / "cover.png"
-        cover_file.write_bytes(b"cover-bytes")
+        cover_file.write_bytes(PNG_BYTES)
         with_cover = client.post(
             "/api/entries",
             json={
@@ -175,6 +184,13 @@ def test_entry_cover_path_validation_and_temporary_visibility(tmp_path: Path) ->
         assert with_cover.status_code == 201
         assert with_cover.json()["has_cover"] is True
         assert str(cover_file) not in with_cover.text
+
+        # 删除原始封面文件后，软件内托管副本仍可通过 HTTP 读取。
+        cover_file.unlink()
+        fetched_cover = client.get(f"/api/entries/{with_cover.json()['id']}/cover")
+        assert fetched_cover.status_code == 200
+        assert fetched_cover.content == PNG_BYTES
+        assert fetched_cover.headers["content-type"] == "image/png"
 
         # 临时条目不得出现在 GET /api/entries 列表中；转正后才进入列表。
         temp = entry_service.create_temporary_entry(
@@ -189,5 +205,84 @@ def test_entry_cover_path_validation_and_temporary_visibility(tmp_path: Path) ->
             "正式条目",
             "隐藏临时条目",
         }
+    finally:
+        session.close()
+
+
+def test_entry_managed_cover_http_flow(tmp_path: Path) -> None:
+    covers_dir = tmp_path / "covers"
+    client, _, session = make_client(covers_dir=covers_dir)
+    try:
+        created = client.post(
+            "/api/entries",
+            json={"title": "托管封面测试", "type": "game"},
+        )
+        assert created.status_code == 201
+        entry_id = created.json()["id"]
+
+        # 未设置封面时返回 404 ENTRY_COVER_NOT_FOUND
+        no_cover = client.get(f"/api/entries/{entry_id}/cover")
+        assert no_cover.status_code == 404
+        assert no_cover.json()["code"] == "ENTRY_COVER_NOT_FOUND"
+
+        # 非法字节与超限大小拦截
+        invalid_upload = client.put(
+            f"/api/entries/{entry_id}/cover",
+            content=b"plain-text",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert invalid_upload.status_code == 422
+        assert invalid_upload.json()["code"] == "ENTRY_COVER_INVALID"
+
+        too_large = client.put(
+            f"/api/entries/{entry_id}/cover",
+            content=PNG_BYTES + b"\x00" * MAX_COVER_BYTES,
+            headers={"Content-Type": "image/png"},
+        )
+        assert too_large.status_code == 413
+        assert too_large.json()["code"] == "ENTRY_COVER_TOO_LARGE"
+
+        # 上传 JPEG 封面并验证 ETag / 304
+        uploaded = client.put(
+            f"/api/entries/{entry_id}/cover",
+            content=JPEG_BYTES,
+            headers={"Content-Type": "image/jpeg"},
+        )
+        assert uploaded.status_code == 200
+        assert uploaded.json()["has_cover"] is True
+
+        got = client.get(f"/api/entries/{entry_id}/cover")
+        assert got.status_code == 200
+        assert got.content == JPEG_BYTES
+        assert got.headers["content-type"] == "image/jpeg"
+        etag = got.headers["etag"]
+        assert etag
+
+        not_modified = client.get(
+            f"/api/entries/{entry_id}/cover",
+            headers={"If-None-Match": etag},
+        )
+        assert not_modified.status_code == 304
+
+        # 更换为 WebP 后旧托管文件自动清理
+        assert len(list(covers_dir.iterdir())) == 1
+        replaced = client.put(
+            f"/api/entries/{entry_id}/cover",
+            content=WEBP_BYTES,
+            headers={"Content-Type": "image/webp"},
+        )
+        assert replaced.status_code == 200
+        assert len(list(covers_dir.iterdir())) == 1
+        got_webp = client.get(f"/api/entries/{entry_id}/cover")
+        assert got_webp.status_code == 200
+        assert got_webp.content == WEBP_BYTES
+        assert got_webp.headers["content-type"] == "image/webp"
+
+        # 删除封面后托管文件清空且 has_cover 为 False，重复删除幂等
+        removed = client.delete(f"/api/entries/{entry_id}/cover")
+        assert removed.status_code == 204
+        assert list(covers_dir.iterdir()) == []
+        assert client.get(f"/api/entries/{entry_id}").json()["has_cover"] is False
+        assert client.delete(f"/api/entries/{entry_id}/cover").status_code == 204
     finally:
         session.close()

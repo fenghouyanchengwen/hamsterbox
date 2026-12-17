@@ -50,6 +50,9 @@
 | GET | `/api/entries/{entry_id}` | 条目详情 | 成员二 |
 | PATCH | `/api/entries/{entry_id}` | 编辑标题、类型、简介、封面和整体评价 | 成员二 |
 | DELETE | `/api/entries/{entry_id}` | 移出库，不删除磁盘文件 | 成员二 |
+| GET | `/api/entries/{entry_id}/cover` | 读取软件内托管封面图片二进制（支持 `ETag`/`304`） | 成员二 |
+| PUT | `/api/entries/{entry_id}/cover` | 上传图片字节并托管存储为条目封面（PNG/JPEG/WebP，≤ 5 MiB） | 成员二 |
+| DELETE | `/api/entries/{entry_id}/cover` | 移除条目封面并自动清理无引用托管文件 | 成员二 |
 
 `GET /api/entries` 查询参数：
 
