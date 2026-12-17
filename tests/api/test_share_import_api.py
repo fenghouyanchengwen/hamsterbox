@@ -1,3 +1,4 @@
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
@@ -340,3 +341,116 @@ def test_invalid_and_oversized_uploads_are_rejected(libraries, monkeypatch):
     large = client.post(PREVIEW, content=b"too large", headers=BINARY)
     assert large.status_code == 422
     assert "大小限制" in large.json()["message"]
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"shared cover"
+
+
+def test_cover_roundtrip_saves_file_and_sets_cover_path(libraries, tmp_path, monkeypatch):
+    client, active, (_, receiver) = libraries
+    covers_dir = tmp_path / "receiver-covers"
+    # 发送方设置封面时也会复制进托管目录，两边用不同目录模拟两台电脑。
+    monkeypatch.setenv("HAMSTERBOX_COVERS_DIR", str(tmp_path / "sender-covers"))
+    source_cover = tmp_path / "sender" / "我的封面.png"
+    source_cover.parent.mkdir()
+    source_cover.write_bytes(PNG)
+    ids = []
+    for title in ("带封面一", "带封面二"):
+        created = client.post("/api/entries", json={"title": title, "type": "game", "cover_path": str(source_cover)})
+        assert created.status_code == 201, created.text
+        ids.append(created.json()["id"])
+
+    export_preview = client.post("/api/share/export/preview", json={"entry_ids": ids})
+    assert export_preview.status_code == 200, export_preview.text
+    assert export_preview.json()["entries"][0]["cover"]["media_type"] == "image/png"
+    assert str(source_cover) not in export_preview.text
+    exported = client.post("/api/share/export", json={"entry_ids": ids})
+    assert exported.status_code == 200, exported.text
+    package = exported.content
+
+    active[0] = receiver
+    monkeypatch.setenv("HAMSTERBOX_COVERS_DIR", str(covers_dir))
+    preview = client.post(PREVIEW, content=package, headers=BINARY)
+    assert preview.status_code == 200, preview.text
+    assert [entry["cover_status"] for entry in preview.json()["entries"]] == ["valid", "valid"]
+    assert not covers_dir.exists(), "预览阶段不能写封面"
+
+    params = {"preview_sha256": preview.json()["package_sha256"]}
+    imported = client.post(IMPORT, params=params, content=package, headers=BINARY)
+    assert imported.status_code == 200, imported.text
+    assert [item["cover_status"] for item in imported.json()["imported"]] == ["saved", "saved"]
+    assert str(covers_dir) not in imported.text
+    saved = covers_dir / f"{sha256(PNG).hexdigest()}.png"
+    assert saved.read_bytes() == PNG
+    assert [path.name for path in covers_dir.iterdir()] == [saved.name]
+    with receiver() as session:
+        paths = {entry.cover_path for entry in session.scalars(select(EntryModel))}
+    assert paths == {str(saved.resolve())}
+
+    detail = client.get(f"/api/entries/{imported.json()['imported'][0]['entry_id']}")
+    assert detail.status_code == 200 and detail.json()["has_cover"] is True
+    served = client.get(f"/api/entries/{imported.json()['imported'][0]['entry_id']}/cover")
+    assert served.status_code == 200 and served.content == PNG
+    assert served.headers["content-type"] == "image/png"
+
+
+def test_cover_files_are_removed_when_import_rolls_back(libraries, tmp_path, monkeypatch):
+    client, active, (_, receiver) = libraries
+    covers_dir = tmp_path / "receiver-covers"
+    monkeypatch.setenv("HAMSTERBOX_COVERS_DIR", str(covers_dir))
+    active[0] = receiver
+    example = Path(__file__).resolve().parents[2] / "docs/examples/share-package-v1/multi-entry.json"
+    manifest = json.loads(example.read_text(encoding="utf-8"))
+    digest = sha256(PNG).hexdigest()
+    cover_path = f"covers/{digest}.png"
+    manifest["entries"][0]["cover"] = {
+        "archive_path": cover_path, "media_type": "image/png", "sha256": digest, "size_bytes": len(PNG),
+    }
+    second = manifest["entries"][1]
+    extra_ref = str(uuid4())
+    second["tags"].append({"tag_ref": extra_ref, "name": second["tags"][0]["name"]})
+    second["entry_tags"].append({"tag_ref": extra_ref, "rating": 10})
+    archive = BytesIO()
+    with ZipFile(archive, "w", ZIP_DEFLATED) as output:
+        output.writestr("manifest.json", json.dumps(manifest))
+        output.writestr(cover_path, PNG)
+    data = archive.getvalue()
+
+    preview = client.post(PREVIEW, content=data, headers=BINARY)
+    assert preview.status_code == 200, preview.text
+    assert [entry["cover_status"] for entry in preview.json()["entries"]] == ["valid", "none"]
+    result = client.post(IMPORT, params={"preview_sha256": preview.json()["package_sha256"]},
+                         content=data, headers=BINARY)
+    assert result.status_code == 409
+    assert not covers_dir.exists() or not any(covers_dir.iterdir())
+    with receiver() as session:
+        assert not session.scalars(select(EntryModel)).all()
+
+
+def test_broken_cover_imports_metadata_without_cover(libraries, tmp_path, monkeypatch):
+    client, active, (_, receiver) = libraries
+    covers_dir = tmp_path / "receiver-covers"
+    monkeypatch.setenv("HAMSTERBOX_COVERS_DIR", str(covers_dir))
+    active[0] = receiver
+    example = Path(__file__).resolve().parents[2] / "docs/examples/share-package-v1/single-entry.json"
+    manifest = json.loads(example.read_text(encoding="utf-8"))
+    digest = sha256(PNG).hexdigest()
+    cover_path = f"covers/{digest}.png"
+    manifest["entries"][0]["cover"] = {
+        "archive_path": cover_path, "media_type": "image/png", "sha256": digest, "size_bytes": len(PNG),
+    }
+    archive = BytesIO()
+    with ZipFile(archive, "w", ZIP_DEFLATED) as output:
+        output.writestr("manifest.json", json.dumps(manifest))
+        output.writestr(cover_path, PNG[:-1] + b"?")
+    data = archive.getvalue()
+    preview = client.post(PREVIEW, content=data, headers=BINARY)
+    assert preview.json()["entries"][0]["cover_status"] == "invalid"
+    assert preview.json()["warnings"] == ["条目封面校验失败"]
+    result = client.post(IMPORT, params={"preview_sha256": preview.json()["package_sha256"]},
+                         content=data, headers=BINARY)
+    assert result.status_code == 200, result.text
+    assert result.json()["imported"][0]["cover_status"] == "invalid"
+    assert not covers_dir.exists()
+    with receiver() as session:
+        assert session.scalars(select(EntryModel)).one().cover_path is None

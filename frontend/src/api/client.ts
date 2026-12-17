@@ -777,6 +777,7 @@ export async function previewShareExport(entryIds: number[]): Promise<ShareExpor
           share_id: item.share_id,
           file_name: item.file_name,
         })),
+        cover: null,
       }))
     return delay({ entries })
   }

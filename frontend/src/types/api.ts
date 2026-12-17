@@ -301,7 +301,29 @@ export interface ShareExportSnapshot {
   share_review: string | null
   tags: { tag_ref: string; name: string; category_ref?: string; rating: number | null }[]
   resources: { share_id: string; file_name: string }[]
+  /** 包内封面描述；本机没有可用封面（缺失、超过 5 MiB、非 PNG/JPEG/WebP）或不带封面导出时为 null */
+  cover: ShareCover | null
 }
+
+/** 分享包内的封面描述，不含本机路径 */
+export interface ShareCover {
+  archive_path: string
+  media_type: 'image/png' | 'image/jpeg' | 'image/webp'
+  sha256: string
+  size_bytes: number
+}
+
+/** 导出请求；include_covers 默认 true */
+export interface ShareExportRequest {
+  entry_ids: number[]
+  include_covers?: boolean
+}
+
+/** 预览阶段封面状态：none 无封面 / valid 校验通过，导入时保存 / invalid 缺失或校验失败，导入时不带封面 */
+export type ShareCoverStatus = 'none' | 'valid' | 'invalid'
+
+/** 导入结果封面状态：saved 已保存 / save_failed 写入失败（条目照常导入）/ none / invalid */
+export type ShareImportedCoverStatus = 'none' | 'saved' | 'save_failed' | 'invalid'
 
 export interface ShareExportPreview {
   entries: ShareExportSnapshot[]
@@ -327,6 +349,7 @@ export interface ShareImportEntryState {
   share_id: string
   /** new 可导入 / conflict 本机已有同 share_id，提交时跳过 */
   status: string
+  cover_status: ShareCoverStatus
   resources: ShareResourceMatch[]
   tag_conflicts?: { tag_ref: string; name: string; rating: number | null }[]
 }
@@ -348,7 +371,7 @@ export interface ShareImportPreview {
 }
 
 export interface ShareImportResult {
-  imported: { share_id: string; title?: string }[]
+  imported: { share_id: string; entry_id: number; cover_status: ShareImportedCoverStatus; title?: string }[]
   skipped_share_ids: string[]
   warnings: string[]
 }
