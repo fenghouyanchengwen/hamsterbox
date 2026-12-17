@@ -26,6 +26,8 @@ SHARE_MEDIA_TYPE = "application/octet-stream"
 
 class ShareSelection(BaseModel):
     entry_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(min_length=1, max_length=200, strict=True)
+    # 默认附带封面；封面缺失、过大或格式不支持时该条目的 cover 为空，不影响导出。
+    include_covers: bool = Field(default=True, strict=True)
 
 
 @router.post("/export/preview")
@@ -35,7 +37,7 @@ def preview_export(
     response: Response,
     repository: ShareExportRepository = Depends(get_share_export_repository),
 ) -> dict:
-    entries = snapshot_share_entries(repository, selection.entry_ids)
+    entries = snapshot_share_entries(repository, selection.entry_ids, selection.include_covers)
     encode_share_manifest(create_share_manifest(entries, str(uuid4()), request.app.version))
     response.headers["Cache-Control"] = "no-store"
     return {"entries": entries}
@@ -52,7 +54,10 @@ def export_package(
     repository: ShareExportRepository = Depends(get_share_export_repository),
 ) -> Response:
     return Response(
-        export_share_package(repository, selection.entry_ids, app_version=request.app.version),
+        export_share_package(
+            repository, selection.entry_ids, app_version=request.app.version,
+            include_covers=selection.include_covers,
+        ),
         media_type=SHARE_MEDIA_TYPE,
         headers={
             "Content-Disposition": 'attachment; filename="hamsterbox.hbox"',

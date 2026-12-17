@@ -45,6 +45,13 @@ def database_path() -> Path:
     return path
 
 
+def covers_directory() -> Path:
+    """分享包导入的封面保存目录：`HAMSTERBOX_COVERS_DIR` > 数据库同级 `covers`。"""
+    override = os.environ.get("HAMSTERBOX_COVERS_DIR")
+    path = Path(override).expanduser() if override else database_path().parent / "covers"
+    return path.resolve()
+
+
 def database_url() -> str:
     """解析数据库 URL，优先使用 `HAMSTERBOX_DB_URL`。"""
     override = os.environ.get("HAMSTERBOX_DB_URL")

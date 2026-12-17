@@ -43,7 +43,7 @@ class ShareImportRepository:
             self.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             yield
 
-    def create_entry(self, entry: dict, now: datetime) -> int:
+    def create_entry(self, entry: dict, now: datetime, cover_path: str | None = None) -> int:
         model = EntryModel(
             share_id=entry["share_id"],
             title=entry["title"].strip(),
@@ -51,6 +51,7 @@ class ShareImportRepository:
             description=entry["description"],
             review=entry["share_review"] or entry["source_review"],
             lifecycle_state="library",
+            cover_path=cover_path,
             created_at=now,
             updated_at=now,
         )

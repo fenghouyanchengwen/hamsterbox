@@ -12,8 +12,8 @@
 
 | 方法与路径 | 请求参数 | 成功响应 |
 |---|---|---|
-| `POST /api/share/import/preview` | 可选且可重复的 `tag_category=<tag_ref>:<category_id>` 与 `resource_choice=<资源 share_id>:<候选 resource_id>` | `200`，返回 `package_sha256`、`manifest`、封面 `warnings`、`tag_color_groups` 和各条目的 `entries` 状态。 |
-| `POST /api/share/import` | 必填的 `preview_sha256`。可重复传 `entry_share_id` 选择部分条目，省略则导入全部。可传同样的 `tag_category` 和 `resource_choice`。 | `200`，返回成功创建的 `imported` 条目和资源结果、跳过的 `skipped_share_ids` 和封面 `warnings`。 |
+| `POST /api/share/import/preview` | 可选且可重复的 `tag_category=<tag_ref>:<category_id>` 与 `resource_choice=<资源 share_id>:<候选 resource_id>` | `200`，返回 `package_sha256`、`manifest`、封面 `warnings`、`tag_color_groups` 和各条目的 `entries` 状态（含 `cover_status`）。 |
+| `POST /api/share/import` | 必填的 `preview_sha256`。可重复传 `entry_share_id` 选择部分条目，省略则导入全部。可传同样的 `tag_category` 和 `resource_choice`。 | `200`，返回成功创建的 `imported` 条目（含 `entry_id`、`cover_status`）和资源结果、跳过的 `skipped_share_ids` 和封面 `warnings`。 |
 
 前端应在用户确认后再调用提交接口，并传入预览返回的 SHA-256。预览可能以本机状态变化为准更新。提交时再次校验包、复核 SHA-256 候选和冲突，在一个事务中写入条目、标签评分和匹配资源。资源的返回项有 `share_id`、`status`、`candidate_count` 和 `candidates`。每个候选只含本机 `resource_id`、`file_name` 和所属条目 `entry_title`，不含本机路径。预览状态还包含标签冲突的名称 `tag_conflicts`。预览阶段只读，所有阶段均不解压到磁盘。
 
@@ -25,7 +25,9 @@
 - 标签按目标分类的规范化名称复用。未指定时使用系统“未分类标签”。不同包内标签映射到同一分类中的同名标签时，相同评分可复用，不同评分需改选分类，提交返回冲突并回滚。`category_ref` 只用于预览分组，不在接收方新建分类。
 - `tag_color_groups` 不含色值。有 `category_ref` 的标签按 Unicode 码点序分组，同组同色；没有该字段的标签各自成组，并排在分类组之后。同一包再次预览时分组不变。展示层按这个顺序取调色板，保存后丢弃预览色，颜色跟随接收方本地分类。
 - 预览同时提供原评价和分享评价。导入为本地条目保存非空分享评价，否则保存原评价。
-- 封面会校验归档路径、类型、大小、文件头与 SHA-256。预览报告缺失和损坏。初版导入保存条目元数据，封面落盘仍待对接。导入对话框已提供候选下拉框。
+- 封面会校验归档路径、类型、大小、文件头与 SHA-256。预览报告缺失和损坏，每个条目的 `cover_status` 为 `none`（无封面）、`valid`（校验通过，导入时保存）或 `invalid`（缺失或校验失败）。预览阶段不写封面。
+- 确认导入时，`valid` 封面写入封面目录，文件名为 `<SHA-256>.<扩展名>`，同一内容已存在时直接复用，并把绝对路径写入条目 `cover_path`。封面目录默认是数据库同级的 `covers/`，可用环境变量 `HAMSTERBOX_COVERS_DIR` 覆盖。导入结果的 `cover_status` 为 `saved`、`save_failed`（写入失败，条目照常导入，不带封面）、`invalid` 或 `none`。事务回滚时删除本次新写入的封面文件。响应不返回本机封面路径。
+- 导入对话框已提供候选下拉框，并显示封面状态。
 
 ## 错误
 

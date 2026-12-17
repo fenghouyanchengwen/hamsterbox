@@ -1,4 +1,4 @@
-"""分享包导出原型：只生成元数据包，不修改资料库或原始文件。"""
+"""分享包导出：生成元数据包并可附带校验过的封面，不修改资料库或原始文件。"""
 
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -7,7 +7,7 @@ import json
 import os
 import stat
 from uuid import UUID, uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -16,6 +16,9 @@ from app.db.share_export_repository import ExportResource, ShareExportRepository
 from app.domain.share_package_schema import SHARE_PACKAGE_V1_SCHEMA
 
 MAX_MANIFEST_BYTES = 10 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_COVER_BYTES = 5 * 1024 * 1024
+COVER_MEDIA_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 VALIDATOR = Draft202012Validator(SHARE_PACKAGE_V1_SCHEMA, format_checker=FormatChecker())
 
 
@@ -48,6 +51,47 @@ def fingerprint_file(path: str) -> tuple[int, int, str]:
     return after.st_size, after.st_mtime_ns, digest.hexdigest()
 
 
+def detect_cover_extension(content: bytes) -> str | None:
+    """按文件头识别封面格式，不信任文件扩展名。"""
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def read_cover(path: str | None) -> tuple[dict, bytes] | None:
+    """读取本机封面并生成包内描述。
+
+    封面缺失、不可读、超过 5 MiB 或不是 PNG/JPEG/WebP 时返回 None，
+    此时条目照常导出，只是 `cover` 为空。描述对象不包含本机路径。
+    """
+    if not path:
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            content = stream.read(MAX_COVER_BYTES + 1)
+    except (OSError, ValueError):
+        return None
+    if not content or len(content) > MAX_COVER_BYTES:
+        return None
+    extension = detect_cover_extension(content)
+    if extension is None:
+        return None
+    digest = sha256(content).hexdigest()
+    return {
+        "archive_path": f"covers/{digest}.{extension}",
+        "media_type": COVER_MEDIA_TYPES[extension],
+        "sha256": digest,
+        "size_bytes": len(content),
+    }, content
+
+
 def _resource_snapshot(resource: ExportResource) -> dict:
     name = resource.file_name
     if (not name or name in (".", "..") or any(c in name for c in "/\\:")
@@ -76,7 +120,13 @@ def _tag_snapshot(tag, ref: str) -> dict:
     return item
 
 
-def snapshot_share_entries(repository: ShareExportRepository, entry_ids: list[int]) -> list[dict]:
+def snapshot_share_entries(
+    repository: ShareExportRepository,
+    entry_ids: list[int],
+    include_covers: bool = True,
+    cover_files: dict[str, bytes] | None = None,
+) -> list[dict]:
+    """生成条目快照；传入 cover_files 时按包内路径收集封面内容，供打包使用。"""
     if not entry_ids or any(type(item) is not int or item <= 0 for item in entry_ids):
         raise ShareExportError("请选择至少一个有效条目")
     if len(set(entry_ids)) != len(entry_ids):
@@ -95,13 +145,17 @@ def snapshot_share_entries(repository: ShareExportRepository, entry_ids: list[in
             ref = refs[tag.local_id]
             tags.append(_tag_snapshot(tag, ref))
             relationships.append({"tag_ref": ref, "rating": tag.rating})
+        cover = read_cover(entry.cover_path) if include_covers else None
+        if cover is not None and cover_files is not None:
+            cover_files[cover[0]["archive_path"]] = cover[1]
         entries.append({
             "share_id": entry.share_id, "title": entry.title, "type": entry.type,
             "description": entry.description, "review_mode": "original",
             "source_review": entry.review, "share_review": None,
             "created_at": _utc(entry.created_at), "updated_at": _utc(entry.updated_at),
             "resources": [_resource_snapshot(resource) for resource in entry.resources],
-            "tags": tags, "entry_tags": relationships, "cover": None,
+            "tags": tags, "entry_tags": relationships,
+            "cover": None if cover is None else cover[0],
         })
     return entries
 
@@ -132,16 +186,30 @@ def encode_share_manifest(manifest: dict) -> bytes:
     return encoded
 
 
-def pack_share_manifest(manifest: dict) -> bytes:
+def pack_share_manifest(manifest: dict, cover_files: dict[str, bytes] | None = None) -> bytes:
     encoded = encode_share_manifest(manifest)
+    referenced = {entry["cover"]["archive_path"] for entry in manifest["entries"] if entry["cover"]}
+    covers = {path: content for path, content in (cover_files or {}).items() if path in referenced}
+    if referenced - covers.keys():
+        raise ShareExportError("分享包引用的封面内容缺失")
+    if len(encoded) + sum(len(content) for content in covers.values()) > MAX_ARCHIVE_BYTES:
+        raise ShareExportError("封面总大小超过分享包上限，请减少条目或不带封面导出")
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", encoded)
-    return output.getvalue()
+        for path in sorted(covers):
+            # 图片本身已压缩，直接存储即可。
+            archive.writestr(path, covers[path], compress_type=ZIP_STORED)
+    data = output.getvalue()
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise ShareExportError("封面总大小超过分享包上限，请减少条目或不带封面导出")
+    return data
 
 
 def export_share_package(repository: ShareExportRepository, entry_ids: list[int],
-                         source_library_id: str | None = None, app_version: str = "0.3.0") -> bytes:
-    entries = snapshot_share_entries(repository, entry_ids)
+                         source_library_id: str | None = None, app_version: str = "0.3.0",
+                         include_covers: bool = True) -> bytes:
+    cover_files: dict[str, bytes] = {}
+    entries = snapshot_share_entries(repository, entry_ids, include_covers, cover_files)
     library_id = source_library_id if source_library_id is not None else repository.get_or_create_library_id()
-    return pack_share_manifest(create_share_manifest(entries, library_id, app_version))
+    return pack_share_manifest(create_share_manifest(entries, library_id, app_version), cover_files)

@@ -47,6 +47,7 @@ class ExportEntry:
     updated_at: datetime
     resources: tuple[ExportResource, ...]
     tags: tuple[ExportTag, ...]
+    cover_path: str | None = None
 
 
 class ShareExportRepository:
@@ -98,4 +99,5 @@ class ShareExportRepository:
                 ExportTag(tag.id, tag.name, rating, category_name)
                 for tag, category_name, rating in rows
             ),
+            cover_path=entry.cover_path,
         )

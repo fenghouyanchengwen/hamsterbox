@@ -178,3 +178,58 @@ def test_tag_without_category_omits_category_ref():
         {"tag_ref": tags[1]["tag_ref"], "name": "空白分类"},
     ]
     assert "category_ref" not in tags[0] and "category_ref" not in tags[1]
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"cover pixels"
+
+
+def test_cover_is_packed_by_content_hash_without_local_path(sample, tmp_path):
+    from app.application.share_preview import preview_share_package
+
+    session, first, second, _, _ = sample
+    cover = tmp_path / "封面.jpg"  # 扩展名写错也按文件头识别为 PNG
+    cover.write_bytes(PNG)
+    first.cover_path = str(cover)
+    second.cover_path = str(cover)
+    session.commit()
+
+    data = export_share_package(ShareExportRepository(session), [first.id, second.id], str(uuid4()))
+    digest = hashlib.sha256(PNG).hexdigest()
+    expected = {"archive_path": f"covers/{digest}.png", "media_type": "image/png",
+                "sha256": digest, "size_bytes": len(PNG)}
+    with ZipFile(BytesIO(data)) as archive:
+        # 两个条目共用同一张封面，包内只存一份。
+        assert archive.namelist() == ["manifest.json", expected["archive_path"]]
+        assert archive.read(expected["archive_path"]) == PNG
+        raw = archive.read("manifest.json").decode("utf-8")
+    manifest = json.loads(raw)
+    assert [entry["cover"] for entry in manifest["entries"]] == [expected, expected]
+    assert str(cover) not in raw and "封面" not in raw
+
+    preview = preview_share_package(data)
+    assert preview.warnings == ()
+    assert preview.covers == {expected["archive_path"]: PNG}
+    assert preview.cover_status(preview.manifest["entries"][0]) == "valid"
+
+
+@pytest.mark.parametrize("content", [b"not an image", b"", PNG + b"x" * (5 * 1024 * 1024)])
+def test_unusable_cover_is_skipped_without_blocking_export(sample, tmp_path, content):
+    session, first, _, _, _ = sample
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(content)
+    first.cover_path = str(cover)
+    session.commit()
+    data = export_share_package(ShareExportRepository(session), [first.id], str(uuid4()))
+    assert unpack(data)["entries"][0]["cover"] is None
+
+
+def test_include_covers_false_leaves_cover_out(sample, tmp_path):
+    session, first, _, _, _ = sample
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(PNG)
+    first.cover_path = str(cover)
+    session.commit()
+    data = export_share_package(ShareExportRepository(session), [first.id], str(uuid4()), include_covers=False)
+    assert unpack(data)["entries"][0]["cover"] is None
+    entries = snapshot_share_entries(ShareExportRepository(session), [first.id])
+    assert entries[0]["cover"]["media_type"] == "image/png"
