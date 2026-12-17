@@ -22,6 +22,7 @@
 | `member2-alpha2-test-report.md` | 成员二条目、资源、迁移与桥接测试报告 | 成员二 |
 | `member4-alpha2-test-report.md` | 成员四检索、筛选、排序与分页测试报告 | 成员四 |
 | `member6-alpha2-test-report.md` | 成员六界面、构建与桌面桥接测试报告 | 成员六 |
+| `m6-deep-test-report-2026-12-10.md` | 成员六深度测试报告：渲染断言、接口契约、边界探测与错误码审计 | 成员六 |
 | `member7-alpha-stage-report.md` | 成员七扩展适配与桥接阶段报告 | 成员七 |
 | `member8-alpha-stage-test-report.md` | 成员八 CI、构建、安装与场景测试报告 | 成员八 |
 | `team-alpha-stage-test-report.md` | 团队成员测试证据归一化与 Alpha 出口判断 | 团队 |
