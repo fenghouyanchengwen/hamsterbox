@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import EntryModel
@@ -57,6 +58,14 @@ class SqliteEntryRepository:
     def get_cover_path(self, entry_id: int) -> str | None:
         model = self.session.get(EntryModel, entry_id)
         return None if model is None else model.cover_path
+
+    def count_by_cover_path(self, cover_path: str) -> int:
+        statement = (
+            select(func.count())
+            .select_from(EntryModel)
+            .where(EntryModel.cover_path == cover_path)
+        )
+        return int(self.session.scalar(statement) or 0)
 
     def update(
         self,

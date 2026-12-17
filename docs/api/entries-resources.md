@@ -4,8 +4,8 @@
 | --- | --- |
 | 负责人 | 成员2：条目与资源 |
 | 状态 | v0.3.0（已对齐标签评分契约 v1 与 Beta 第一阶段安全删除） |
-| 更新日期 | 2026-11-27 |
-| 适用范围 | 条目 CRUD、整体评价与生命周期、本地资源关联、状态重检、共享引用预览与回收站删除 |
+| 更新日期 | 2026-12-17 |
+| 适用范围 | 条目 CRUD、托管封面存储、整体评价与生命周期、本地资源关联、状态重检、共享引用预览与回收站删除 |
 
 ## 1. 已确认的边界
 
@@ -63,6 +63,9 @@ PyWebView JS 桥
 | `ENTRY_NOT_FOUND` | 404 | 条目不存在 |
 | `ENTRY_REVIEW_TOO_LONG` | 422 | 条目整体评价超过 10000 字符 |
 | `ENTRY_LIFECYCLE_INVALID` | 400 | 条目生命周期状态不允许当前操作（如将正式库条目作为临时条目清理） |
+| `ENTRY_COVER_NOT_FOUND` | 404 | 条目未设置封面，或托管封面文件不存在 |
+| `ENTRY_COVER_INVALID` | 422 | 封面内容为空或不是合法的 PNG/JPEG/WebP 图片 |
+| `ENTRY_COVER_TOO_LARGE` | 413 | 封面体积超过 5 MiB 上限 |
 | `RESOURCE_NOT_FOUND` | 404 | 资源不存在 |
 | `RESOURCE_LINK_NOT_FOUND` | 404 | 指定条目没有关联该资源 |
 | `RESOURCE_FILE_MISSING` | 409 | 数据库记录或请求路径对应的磁盘文件不存在 |
@@ -101,7 +104,7 @@ POST /api/entries
 - `type` 必填，只能是 `game`、`book`、`video`、`audio`、`image`、`model`、`other`。
 - `description` 可为空，最大 20000 字符。
 - `review` 可为空，保存条目唯一的一份整体评价文字，最大 10000 字符；超出时返回 `422 ENTRY_REVIEW_TOO_LONG`。
-- `cover_path` 可为空；如果提供非空字符串，后端校验其必须为可访问的本地绝对路径且为普通文件，规范化后仅保存在数据库内部使用，**不在 HTTP 响应中回传本地绝对路径**。
+- `cover_path` 可为空；如果提供非空字符串，后端校验其必须为可访问的本地绝对路径且为合法的 PNG/JPEG/WebP 普通文件（≤ 5 MiB），并将其**复制托管**到软件数据目录 `data/covers/<sha256>.<ext>`（可通过 `HAMSTERBOX_COVERS_DIR` 覆盖，按 SHA-256 自动去重）。之后原文件移动或删除不影响软件内封面；**不在 HTTP 响应中回传任何本地路径**，仅返回 `has_cover: bool`。
 - 普通创建接口固定产生 `lifecycle_state="library"`，不向客户端开放创建 `temporary` 条目。
 
 成功：`201 Created`
@@ -185,7 +188,39 @@ DELETE /api/entries/{entry_id}
 
 成功：`204 No Content`。级联删除数据库中的条目、资源关联与条目标签关系记录，磁盘上的原始文件原样保留。
 
-### 4.5 临时派生条目内部服务（供分享模块调用）
+### 4.5 条目托管封面接口
+
+封面图统一托管在软件数据目录 `data/covers/<sha256>.<ext>`（环境变量 `HAMSTERBOX_COVERS_DIR` 优先，与分享包封面约定一致），仅接受通过文件头魔数校验的 **PNG / JPEG / WebP** 图片，单张上限 **5 MiB**。更换封面、移除封面或删除条目后，若原托管文件在数据库中引用数为 0，后端自动删除该托管文件（绝不触碰托管目录外的外部文件）。
+
+#### 读取封面
+
+```text
+GET /api/entries/{entry_id}/cover
+```
+
+- 成功：`200 OK`，返回图片二进制流及对应的 `Content-Type`（`image/png`、`image/jpeg` 或 `image/webp`），响应头附带 `ETag` 与 `Cache-Control: no-cache`。
+- 客户端携带匹配的 `If-None-Match` 时返回 `304 Not Modified`。
+- 条目不存在返回 `404 ENTRY_NOT_FOUND`；未设置封面或文件缺失返回 `404 ENTRY_COVER_NOT_FOUND`。
+
+#### 上传 / 替换封面
+
+```text
+PUT /api/entries/{entry_id}/cover
+```
+
+- 请求体为原始图片字节流（推荐 `Content-Type: image/png`、`image/jpeg`、`image/webp` 或 `application/octet-stream`）。
+- 成功：`200 OK`，返回更新后的 `EntryRead`（`has_cover: true`）。
+- 空内容或非法图片头返回 `422 ENTRY_COVER_INVALID`；超过 5 MiB 返回 `413 ENTRY_COVER_TOO_LARGE`。
+
+#### 移除封面
+
+```text
+DELETE /api/entries/{entry_id}/cover
+```
+
+- 成功：`204 No Content`（幂等；若原托管文件无其他条目引用则自动清理）。
+
+### 4.6 临时派生条目内部服务（供分享模块调用）
 
 部分资源分享时，不在 HTTP 层开放普通用户创建 `temporary` 条目，而是由分享应用服务调用 `EntryService`：
 
