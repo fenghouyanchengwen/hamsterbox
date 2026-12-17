@@ -212,11 +212,20 @@ def test_cover_is_packed_by_content_hash_without_local_path(sample, tmp_path):
     assert preview.cover_status(preview.manifest["entries"][0]) == "valid"
 
 
-@pytest.mark.parametrize("content", [b"not an image", b"", PNG + b"x" * (5 * 1024 * 1024)])
-def test_unusable_cover_is_skipped_without_blocking_export(sample, tmp_path, content):
+# 用简短的 id 生成内容：直接把 5 MiB 字节放进参数会让测试 id 过长，
+# Windows 上设置 PYTEST_CURRENT_TEST 环境变量会失败。
+UNUSABLE_COVERS = {
+    "not_image": lambda: b"not an image",
+    "empty": lambda: b"",
+    "too_large": lambda: PNG + b"x" * (5 * 1024 * 1024),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(UNUSABLE_COVERS))
+def test_unusable_cover_is_skipped_without_blocking_export(sample, tmp_path, kind):
     session, first, _, _, _ = sample
     cover = tmp_path / "cover.png"
-    cover.write_bytes(content)
+    cover.write_bytes(UNUSABLE_COVERS[kind]())
     first.cover_path = str(cover)
     session.commit()
     data = export_share_package(ShareExportRepository(session), [first.id], str(uuid4()))
