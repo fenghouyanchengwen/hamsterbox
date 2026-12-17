@@ -21,6 +21,7 @@ import LoadingSkeleton from '../components/LoadingSkeleton.vue'
 import ShareExportDialog from '../components/ShareExportDialog.vue'
 import ShareImportDialog from '../components/ShareImportDialog.vue'
 import BatchTagDialog from '../components/BatchTagDialog.vue'
+import StarMesh from '../components/StarMesh.vue'
 import type { Entry, EntryType, SortKey, TagCategory, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 
@@ -39,6 +40,8 @@ const props = defineProps<{
   selectedId: number | null
   /** 父组件把它加一，本组件就重新拉一次列表（移出库后刷新用） */
   refreshToken: number
+  /** 是否处于「立体星图」视图；由 App 持有，便于在详情栏未选中时展开星图 */
+  starMode: boolean
 }>()
 
 const emit = defineEmits<{
@@ -46,6 +49,10 @@ const emit = defineEmits<{
   (e: 'remove-tag', tagId: number): void
   /** 导入可能新增标签，通知上层刷新分类与标签 */
   (e: 'changed'): void
+  /** 星图空状态里点选标签，复用 App 的标签筛选状态 */
+  (e: 'select-tag', tagId: number): void
+  /** 主界面切换列表 / 立体星图 */
+  (e: 'star-mode-change', value: boolean): void
 }>()
 
 const keyword = ref('')
@@ -61,6 +68,17 @@ const errorMessage = ref('')
 
 /** 列表 / 图标视图，来自设置页的外观选项 */
 const layout = computed(() => appearance.value.entryLayout)
+
+function setStarMode(enabled: boolean): void {
+  if (enabled) {
+    // 星图不参与批量选择，进入时清掉批量态，避免列表与星图状态混淆
+    batchMode.value = false
+    batchSelected.value = []
+    batchSummary.value = ''
+    confirmBatchRemove.value = false
+  }
+  emit('star-mode-change', enabled)
+}
 
 const showExport = ref(false)
 const showImport = ref(false)
@@ -286,15 +304,50 @@ async function submitForm() {
   <div class="library">
     <header class="header">
       <div class="heading">
-        <h2 class="heading-title">{{ appliedKeyword ? `搜索“${appliedKeyword}”` : '全部条目' }}</h2>
+        <h2 class="heading-title">
+          {{ starMode ? '立体星图' : appliedKeyword ? `搜索“${appliedKeyword}”` : '全部条目' }}
+        </h2>
         <p class="faint">
-          <span v-if="loading">加载中…</span>
-          <span v-else>共 {{ total }} 个条目</span>
-          <span v-if="USE_MOCK" class="mock-badge">演示数据</span>
+          <template v-if="starMode">
+            <span>点击标签原点放大 · 拖动旋转 · 点击条目查看详情</span>
+          </template>
+          <template v-else>
+            <span v-if="loading">加载中…</span>
+            <span v-else>共 {{ total }} 个条目</span>
+            <span v-if="USE_MOCK" class="mock-badge">演示数据</span>
+          </template>
         </p>
       </div>
       <div class="header-actions">
-        <button class="btn" :class="{ 'btn-primary': batchMode }" type="button" @click="toggleBatchMode">
+        <div class="view-switch" role="group" aria-label="条目视图切换">
+          <button
+            class="view-btn"
+            :class="{ active: !starMode }"
+            type="button"
+            title="普通列表 / 图标视图（按外观设置）"
+            :aria-pressed="!starMode"
+            @click="setStarMode(false)"
+          >
+            列表
+          </button>
+          <button
+            class="view-btn"
+            :class="{ active: starMode }"
+            type="button"
+            title="多标签立体星图"
+            :aria-pressed="starMode"
+            @click="setStarMode(true)"
+          >
+            星图
+          </button>
+        </div>
+        <button
+          v-if="!starMode"
+          class="btn"
+          :class="{ 'btn-primary': batchMode }"
+          type="button"
+          @click="toggleBatchMode"
+        >
           {{ batchMode ? '退出批量' : '批量' }}
         </button>
         <button class="btn" type="button" @click="showExport = true">导出</button>
@@ -336,55 +389,70 @@ async function submitForm() {
       </div>
     </form>
 
-    <div class="body">
-      <!-- 状态一：加载中 -->
-      <LoadingSkeleton v-if="loading && entries.length === 0" :rows="4" />
-
-      <!-- 状态二：出错 -->
-      <ErrorBanner v-else-if="errorMessage" :message="errorMessage" @retry="load" />
-
-      <!-- 状态三：空 -->
-      <EmptyState
-        v-else-if="entries.length === 0"
-        :title="isFiltered ? '没有匹配的条目' : '还没有条目'"
-        :description="
-          isFiltered
-            ? '当前筛选条件下没有找到条目，换个关键词或清掉标签筛选试试。'
-            : '点击「新建条目」，把硬盘上的一个作品记录下来。'
-        "
-        :action-text="isFiltered ? undefined : '新建条目'"
-        @action="openForm"
+    <div class="body" :class="{ 'star-body': starMode }">
+      <StarMesh
+        v-if="starMode"
+        :selected-tags="activeTags"
+        :all-tags="tagRefs"
+        :selected-entry-id="selectedId"
+        :keyword="appliedKeyword"
+        :types="selectedTypes"
+        :rating-min="ratingMin"
+        :refresh-token="refreshToken"
+        @select="handleEntryClick"
+        @select-tag="emit('select-tag', $event)"
       />
 
-      <!-- 状态四：有数据。按设置里的条目视图切换列表 / 图标 -->
-      <div v-else class="list" :class="layout">
-        <template v-if="layout === 'grid'">
-          <EntryTile
-            v-for="entry in entries"
-            :key="entry.id"
-            :entry="entry"
-            :selected="entry.id === props.selectedId"
-            :selectable="batchMode"
-            :checked="batchSelected.includes(entry.id)"
-            @select="handleEntryClick"
-          />
-        </template>
-        <template v-else>
-          <EntryCard
-            v-for="entry in entries"
-            :key="entry.id"
-            :entry="entry"
-            :selected="entry.id === props.selectedId"
-            :selectable="batchMode"
-            :checked="batchSelected.includes(entry.id)"
-            @select="handleEntryClick"
-          />
-        </template>
-      </div>
+      <template v-else>
+        <!-- 状态一：加载中 -->
+        <LoadingSkeleton v-if="loading && entries.length === 0" :rows="4" />
+
+        <!-- 状态二：出错 -->
+        <ErrorBanner v-else-if="errorMessage" :message="errorMessage" @retry="load" />
+
+        <!-- 状态三：空 -->
+        <EmptyState
+          v-else-if="entries.length === 0"
+          :title="isFiltered ? '没有匹配的条目' : '还没有条目'"
+          :description="
+            isFiltered
+              ? '当前筛选条件下没有找到条目，换个关键词或清掉标签筛选试试。'
+              : '点击「新建条目」，把硬盘上的一个作品记录下来。'
+          "
+          :action-text="isFiltered ? undefined : '新建条目'"
+          @action="openForm"
+        />
+
+        <!-- 状态四：有数据。按设置里的条目视图切换列表 / 图标 -->
+        <div v-else class="list" :class="layout">
+          <template v-if="layout === 'grid'">
+            <EntryTile
+              v-for="entry in entries"
+              :key="entry.id"
+              :entry="entry"
+              :selected="entry.id === props.selectedId"
+              :selectable="batchMode"
+              :checked="batchSelected.includes(entry.id)"
+              @select="handleEntryClick"
+            />
+          </template>
+          <template v-else>
+            <EntryCard
+              v-for="entry in entries"
+              :key="entry.id"
+              :entry="entry"
+              :selected="entry.id === props.selectedId"
+              :selectable="batchMode"
+              :checked="batchSelected.includes(entry.id)"
+              @select="handleEntryClick"
+            />
+          </template>
+        </div>
+      </template>
     </div>
 
     <!-- 批量操作条 -->
-    <div v-if="batchMode" class="batch-bar">
+    <div v-if="batchMode && !starMode" class="batch-bar">
       <span class="faint">已选 {{ batchSelected.length }} / {{ entries.length }}</span>
       <button class="link" type="button" @click="toggleSelectAll">
         {{ allBatchSelected ? '全不选' : '全选' }}
@@ -501,6 +569,12 @@ async function submitForm() {
   overflow-y: auto;
 }
 
+/* 星图视图自己管理滚轮缩放，不滚动列表 */
+.body.star-body {
+  display: flex;
+  overflow: hidden;
+}
+
 .list {
   display: flex;
   flex-direction: column;
@@ -518,8 +592,43 @@ async function submitForm() {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   flex: none;
+}
+
+/* 主界面列表 / 星图切换 */
+.view-switch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-alt);
+}
+
+.view-btn {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.16s,
+    color 0.16s;
+}
+
+.view-btn:hover {
+  color: var(--text);
+}
+
+.view-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 /* ---- 批量操作条 ---- */

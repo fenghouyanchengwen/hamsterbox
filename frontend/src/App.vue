@@ -24,6 +24,9 @@ type Pane = 'library' | 'recycle' | 'settings' | 'stats'
 
 const pane = ref<Pane>('library')
 const selectedEntry = ref<Entry | null>(null)
+/** 星图视图：由 LibraryView 上报，用于在未选中条目时把中间栏展开 */
+const libraryStarMode = ref(false)
+const starExpanded = computed(() => libraryStarMode.value && selectedEntry.value === null)
 const selectedTagIds = ref<number[]>([])
 const categories = ref<TagCategory[]>([])
 const tags = ref<Tag[]>([])
@@ -237,20 +240,23 @@ function handleUpdated(entry: Entry) {
 
     <!-- 第二、三栏：列表 + 详情；设置页占满这两栏 -->
     <template v-if="pane === 'library'">
-      <section class="list-pane">
+      <section class="list-pane" :class="{ 'star-expanded': starExpanded }">
         <LibraryView
           :tag-refs="tagRefs"
           :categories="categories"
           :selected-tag-ids="selectedTagIds"
           :selected-id="selectedEntry ? selectedEntry.id : null"
           :refresh-token="refreshToken"
+          :star-mode="libraryStarMode"
           @select="selectEntry"
           @remove-tag="toggleTag"
           @changed="loadTaxonomy"
+          @select-tag="toggleTag"
+          @star-mode-change="libraryStarMode = $event"
         />
       </section>
 
-      <section class="detail-pane">
+      <section v-if="!starExpanded" class="detail-pane">
         <EntryDetailView
           v-if="selectedEntry"
           :entry="selectedEntry"
@@ -467,6 +473,14 @@ function handleUpdated(entry: Entry) {
   min-height: 0;
   border-right: 1px solid var(--border);
   background: var(--bg);
+}
+
+/* 星图模式下未选中条目时，把详情栏让给星图，避免只在 380px 里挤 */
+.list-pane.star-expanded {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  border-right: none;
 }
 
 .detail-pane {
