@@ -349,7 +349,8 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"shared cover"
 def test_cover_roundtrip_saves_file_and_sets_cover_path(libraries, tmp_path, monkeypatch):
     client, active, (_, receiver) = libraries
     covers_dir = tmp_path / "receiver-covers"
-    monkeypatch.setenv("HAMSTERBOX_COVERS_DIR", str(covers_dir))
+    # 发送方设置封面时也会复制进托管目录，两边用不同目录模拟两台电脑。
+    monkeypatch.setenv("HAMSTERBOX_COVERS_DIR", str(tmp_path / "sender-covers"))
     source_cover = tmp_path / "sender" / "我的封面.png"
     source_cover.parent.mkdir()
     source_cover.write_bytes(PNG)
@@ -368,6 +369,7 @@ def test_cover_roundtrip_saves_file_and_sets_cover_path(libraries, tmp_path, mon
     package = exported.content
 
     active[0] = receiver
+    monkeypatch.setenv("HAMSTERBOX_COVERS_DIR", str(covers_dir))
     preview = client.post(PREVIEW, content=package, headers=BINARY)
     assert preview.status_code == 200, preview.text
     assert [entry["cover_status"] for entry in preview.json()["entries"]] == ["valid", "valid"]
@@ -387,6 +389,9 @@ def test_cover_roundtrip_saves_file_and_sets_cover_path(libraries, tmp_path, mon
 
     detail = client.get(f"/api/entries/{imported.json()['imported'][0]['entry_id']}")
     assert detail.status_code == 200 and detail.json()["has_cover"] is True
+    served = client.get(f"/api/entries/{imported.json()['imported'][0]['entry_id']}/cover")
+    assert served.status_code == 200 and served.content == PNG
+    assert served.headers["content-type"] == "image/png"
 
 
 def test_cover_files_are_removed_when_import_rolls_back(libraries, tmp_path, monkeypatch):
