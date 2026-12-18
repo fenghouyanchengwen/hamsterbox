@@ -22,6 +22,7 @@ import ShareExportDialog from '../components/ShareExportDialog.vue'
 import ShareImportDialog from '../components/ShareImportDialog.vue'
 import BatchTagDialog from '../components/BatchTagDialog.vue'
 import StarMesh from '../components/StarMesh.vue'
+import EntryDetailView from './EntryDetailView.vue'
 import type { Entry, EntryType, SortKey, TagCategory, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 
@@ -40,7 +41,7 @@ const props = defineProps<{
   selectedId: number | null
   /** 父组件把它加一，本组件就重新拉一次列表（移出库后刷新用） */
   refreshToken: number
-  /** 是否处于「立体星图」视图；由 App 持有，便于在详情栏未选中时展开星图 */
+  /** 是否处于「立体星图」视图；由 App 持有，决定是否隐藏普通详情栏 */
   starMode: boolean
 }>()
 
@@ -51,6 +52,10 @@ const emit = defineEmits<{
   (e: 'changed'): void
   /** 主界面切换列表 / 立体星图 */
   (e: 'star-mode-change', value: boolean): void
+  /** 星图浮层里的详情写入后，通知上层刷新列表与星图 */
+  (e: 'entry-updated', entry: Entry): void
+  /** 星图浮层里把条目移出库后，通知上层清理选中态 */
+  (e: 'entry-removed'): void
 }>()
 
 const keyword = ref('')
@@ -63,6 +68,8 @@ const entries = ref<Entry[]>([])
 const total = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
+/** 星图展开后通过「查看详情」打开的浮层条目；不参与主布局的详情栏 */
+const starDetailEntry = ref<Entry | null>(null)
 
 /** 列表 / 图标视图，来自设置页的外观选项 */
 const layout = computed(() => appearance.value.entryLayout)
@@ -77,6 +84,35 @@ function setStarMode(enabled: boolean): void {
   }
   emit('star-mode-change', enabled)
 }
+
+function openStarDetail(entry: Entry): void {
+  starDetailEntry.value = entry
+}
+
+function closeStarDetail(): void {
+  starDetailEntry.value = null
+}
+
+function handleStarDetailUpdated(entry: Entry): void {
+  if (starDetailEntry.value?.id === entry.id) {
+    starDetailEntry.value = entry
+  }
+  emit('entry-updated', entry)
+}
+
+function handleStarDetailRemoved(): void {
+  starDetailEntry.value = null
+  emit('entry-removed')
+}
+
+watch(
+  () => props.starMode,
+  (active) => {
+    if (!active) {
+      starDetailEntry.value = null
+    }
+  },
+)
 
 /** 列表 / 图标布局切换：主界面入口与设置页共用 appearance.entryLayout */
 function chooseLayout(value: EntryLayout): void {
@@ -325,7 +361,7 @@ async function submitForm() {
         </h2>
         <p class="faint">
           <template v-if="starMode">
-            <span>点击原点放大 · 拖动旋转 · 点击条目查看详情</span>
+            <span>点击原点/条目探索星图 · 拖动旋转 · 详情浮层查看</span>
           </template>
           <template v-else>
             <span v-if="loading">加载中…</span>
@@ -433,16 +469,33 @@ async function submitForm() {
     </form>
 
     <div class="body" :class="{ 'star-body': starMode }">
-      <StarMesh
-        v-if="starMode"
-        :selected-tags="activeTags"
-        :selected-entry-id="selectedId"
-        :keyword="appliedKeyword"
-        :types="selectedTypes"
-        :rating-min="ratingMin"
-        :refresh-token="refreshToken"
-        @select="handleEntryClick"
-      />
+      <template v-if="starMode">
+        <StarMesh
+          :selected-tags="activeTags"
+          :tag-refs="tagRefs"
+          :keyword="appliedKeyword"
+          :types="selectedTypes"
+          :rating-min="ratingMin"
+          :refresh-token="refreshToken"
+          @show-detail="openStarDetail"
+        />
+        <div
+          v-if="starDetailEntry"
+          class="star-detail-layer"
+          @click.self="closeStarDetail"
+        >
+          <div class="star-detail-drawer">
+            <EntryDetailView
+              :entry="starDetailEntry"
+              :categories="categories"
+              :tag-refs="tagRefs"
+              @close="closeStarDetail"
+              @updated="handleStarDetailUpdated"
+              @removed="handleStarDetailRemoved"
+            />
+          </div>
+        </div>
+      </template>
 
       <template v-else>
         <!-- 状态一：加载中 -->
@@ -613,7 +666,27 @@ async function submitForm() {
 /* 星图视图自己管理滚轮缩放，不滚动列表 */
 .body.star-body {
   display: flex;
+  position: relative;
   overflow: hidden;
+}
+
+.star-detail-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+}
+
+.star-detail-drawer {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  bottom: 58px;
+  width: 440px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 22px 60px rgb(0 0 0 / 40%);
 }
 
 .list {

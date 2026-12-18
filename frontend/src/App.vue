@@ -24,9 +24,10 @@ type Pane = 'library' | 'recycle' | 'settings' | 'stats'
 
 const pane = ref<Pane>('library')
 const selectedEntry = ref<Entry | null>(null)
-/** 星图视图：由 LibraryView 上报，用于在未选中条目时把中间栏展开 */
+/** 星图视图：由 LibraryView 上报，用于让星图占满列表+详情两栏 */
 const libraryStarMode = ref(false)
-const starExpanded = computed(() => libraryStarMode.value && selectedEntry.value === null)
+/** 星图模式始终占满列表+详情两栏；详情改由星图内的浮层抽屉展示 */
+const starExpanded = computed(() => libraryStarMode.value)
 const selectedTagIds = ref<number[]>([])
 const categories = ref<TagCategory[]>([])
 const tags = ref<Tag[]>([])
@@ -252,6 +253,8 @@ function handleUpdated(entry: Entry) {
           @remove-tag="toggleTag"
           @changed="loadTaxonomy"
           @star-mode-change="libraryStarMode = $event"
+          @entry-updated="handleUpdated"
+          @entry-removed="handleRemoved"
         />
       </section>
 
