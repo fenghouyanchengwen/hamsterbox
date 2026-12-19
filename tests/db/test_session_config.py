@@ -61,8 +61,8 @@ def test_init_db_runs_migrations(tmp_path: Path, monkeypatch) -> None:
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
 
-        assert tables >= {"entries", "resources", "tags", "entry_tags", "app_settings"}
-        assert version == "0002_tag_category_review"
+        assert tables >= {"entries", "entry_types", "resources", "tags", "entry_tags", "app_settings"}
+        assert version == "0003_entry_multi_types"
     finally:
         engine.dispose()
 
@@ -120,7 +120,7 @@ def test_init_db_adopts_alpha_fallback_without_losing_rows(
         session_module.init_db()
         with engine.connect() as connection:
             assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-                "0002_tag_category_review"
+                "0003_entry_multi_types"
             )
             assert connection.execute(text("SELECT value FROM app_settings WHERE key='legacy'")).scalar_one() == (
                 "preserved"

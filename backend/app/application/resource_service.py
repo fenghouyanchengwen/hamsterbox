@@ -114,15 +114,15 @@ class ResourceService:
             created_at=now,
         )
 
-        # 仅当条目处于未归类 OTHER 且文件识别出具体类型时自动补齐，不覆盖用户显式指定的作品类型。
+        # 仅当条目处于未归类 OTHER（且无其他体裁）且文件识别出具体类型时自动补齐，不覆盖用户显式指定的作品类型。
         if (
             detected_type is not None
-            and entry.type == EntryType.OTHER
+            and entry.types == [EntryType.OTHER]
             and detected_type != EntryType.OTHER
         ):
             self.entry_repository.update(
                 entry_id,
-                {"type": detected_type, "updated_at": now},
+                {"type": detected_type, "types": [detected_type], "updated_at": now},
             )
 
         return created.data

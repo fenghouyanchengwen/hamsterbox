@@ -59,7 +59,8 @@
 | 参数 | 类型 | 说明 |
 |---|---|---|
 | `q` | string | 标题与简介关键词 |
-| `type` | string | 条目类型，可重复 |
+| `type` | string | 条目体裁，可重复 |
+| `type_mode` | `and` / `or` | 多体裁匹配方式，默认 `or` |
 | `tag_id` | int | 标签 ID，可重复 |
 | `tag_mode` | `and` / `or` | 多标签匹配方式，默认 `and` |
 | `rating_min` / `rating_max` | int | 评分区间，1 至 10 |

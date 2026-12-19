@@ -286,3 +286,73 @@ def test_entry_managed_cover_http_flow(tmp_path: Path) -> None:
         assert client.delete(f"/api/entries/{entry_id}/cover").status_code == 204
     finally:
         session.close()
+
+
+def test_entry_multi_types_create_update_and_search_flow() -> None:
+    client, _, session = make_client()
+    try:
+        # 仅传 types 创建多体裁条目（自动去重保序，主 type 取首项）
+        created = client.post(
+            "/api/entries",
+            json={
+                "title": "沙丘 影书合集",
+                "types": ["video", "book", "video"],
+            },
+        )
+        assert created.status_code == 201
+        data = created.json()
+        assert data["type"] == "video"
+        assert data["types"] == ["video", "book"]
+        entry_id = data["id"]
+
+        # 仅传单个 type 创建兼容旧客户端
+        legacy = client.post(
+            "/api/entries",
+            json={"title": "纯游戏条目", "type": "game"},
+        )
+        assert legacy.status_code == 201
+        assert legacy.json()["type"] == "game"
+        assert legacy.json()["types"] == ["game"]
+
+        # 非法空 types / null types 被 422 拦截
+        assert (
+            client.post("/api/entries", json={"title": "空体裁", "types": []}).status_code
+            == 422
+        )
+        assert (
+            client.patch(f"/api/entries/{entry_id}", json={"types": []}).status_code
+            == 422
+        )
+        assert (
+            client.patch(f"/api/entries/{entry_id}", json={"types": None}).status_code
+            == 422
+        )
+
+        # 通过 PATCH 更新多体裁列表
+        updated = client.patch(
+            f"/api/entries/{entry_id}",
+            json={"types": ["book", "video", "audio"]},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["type"] == "book"
+        assert updated.json()["types"] == ["book", "video", "audio"]
+
+        # 详情与检索接口一致返回多体裁，且 AND/OR 筛选准确
+        detail = client.get(f"/api/entries/{entry_id}").json()
+        assert detail["types"] == ["book", "video", "audio"]
+
+        and_list = client.get(
+            "/api/entries",
+            params={"type": ["book", "audio"], "type_mode": "and"},
+        ).json()
+        assert and_list["total"] == 1
+        assert and_list["items"][0]["id"] == entry_id
+        assert and_list["items"][0]["types"] == ["book", "video", "audio"]
+
+        or_list = client.get(
+            "/api/entries",
+            params={"type": ["game", "audio"], "type_mode": "or"},
+        ).json()
+        assert or_list["total"] == 2
+    finally:
+        session.close()

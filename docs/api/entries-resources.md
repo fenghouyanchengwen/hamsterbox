@@ -4,8 +4,8 @@
 | --- | --- |
 | 负责人 | 成员2：条目与资源 |
 | 状态 | v0.3.0（已对齐标签评分契约 v1 与 Beta 第一阶段安全删除） |
-| 更新日期 | 2026-12-17 |
-| 适用范围 | 条目 CRUD、托管封面存储、整体评价与生命周期、本地资源关联、状态重检、共享引用预览与回收站删除 |
+| 更新日期 | 2026-12-19 |
+| 适用范围 | 条目 CRUD（多体裁与体裁 AND/OR 筛选）、托管封面存储、整体评价与生命周期、本地资源关联、状态重检、共享引用预览与回收站删除 |
 
 ## 1. 已确认的边界
 
@@ -101,7 +101,9 @@ POST /api/entries
 字段规则：
 
 - `title` 必填，去除首尾空白后长度为 1 至 200。
-- `type` 必填，只能是 `game`、`book`、`video`、`audio`、`image`、`model`、`other`。
+- `type` / `types` 至少提供一个，取值只能是 `game`、`book`、`video`、`audio`、`image`、`model`、`other`。
+  - 支持一个条目拥有多个体裁（如 `types: ["game", "audio"]`），自动去重保序；`type` 作为主体裁与 `types[0]` 保持同步，完全向下兼容仅传 `type` 的旧客户端。
+  - 响应中同时返回 `type`（主体裁）与 `types`（完整体裁列表）；检索接口 `GET /api/entries` 支持 `type_mode=or|and`（默认 `or`）。
 - `description` 可为空，最大 20000 字符。
 - `review` 可为空，保存条目唯一的一份整体评价文字，最大 10000 字符；超出时返回 `422 ENTRY_REVIEW_TOO_LONG`。
 - `cover_path` 可为空；如果提供非空字符串，后端校验其必须为可访问的本地绝对路径且为合法的 PNG/JPEG/WebP 普通文件（≤ 5 MiB），并将其**复制托管**到软件数据目录 `data/covers/<sha256>.<ext>`（可通过 `HAMSTERBOX_COVERS_DIR` 覆盖，按 SHA-256 自动去重）。之后原文件移动或删除不影响软件内封面；**不在 HTTP 响应中回传任何本地路径**，仅返回 `has_cover: bool`。

@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.domain.entry import EntryType, ensure_utc
 
@@ -23,6 +23,7 @@ class TagMode(str, Enum):
 class EntryQuery(BaseModel):
     q: str | None = Field(default=None, max_length=200)
     types: list[EntryType] = Field(default_factory=list)
+    type_mode: TagMode = TagMode.OR
     tag_ids: list[int] = Field(default_factory=list)
     tag_mode: TagMode = TagMode.AND
     rating_min: int | None = Field(default=None, ge=1, le=10)
@@ -48,6 +49,7 @@ class EntryListItem(BaseModel):
     id: int
     title: str
     type: EntryType
+    types: list[EntryType] = Field(default_factory=list)
     description: str | None
     created_at: datetime
     updated_at: datetime
@@ -57,6 +59,12 @@ class EntryListItem(BaseModel):
     @classmethod
     def ensure_utc_timestamps(cls, value: datetime) -> datetime:
         return ensure_utc(value)
+
+    @model_validator(mode="after")
+    def ensure_types_populated(self) -> "EntryListItem":
+        if not self.types:
+            self.types = [self.type]
+        return self
 
 
 class EntryPage(BaseModel):
