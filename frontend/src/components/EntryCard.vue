@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import { entryTypeLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
-import { entryCoverUrl } from '../utils/cover'
+import { entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
 import { formatDate } from '../utils/format'
 
 /**
@@ -45,9 +45,7 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
 
 /**
  * 封面图加载失败时回退到首字渐变占位。
- *
- * 后端目前还没有提供 `GET /api/entries/{id}/cover`，所以设置了封面的条目
- * 也会走 fallback —— 等后端补上路由，这里不用改就能显示图片。
+ * 列表项可能不带 `has_cover`（未知），此时先尝试加载，失败再记住"无封面"。
  */
 const coverError = ref(false)
 watch(
@@ -56,7 +54,12 @@ watch(
     coverError.value = false
   },
 )
-const showCoverImage = computed(() => props.entry.has_cover && !coverError.value)
+const showCoverImage = computed(() => shouldLoadCover(props.entry) && !coverError.value)
+
+function onCoverError(): void {
+  coverError.value = true
+  markCoverMissing(props.entry.id)
+}
 </script>
 
 <template>
@@ -80,7 +83,7 @@ const showCoverImage = computed(() => props.entry.has_cover && !coverError.value
         class="cover-img"
         :src="entryCoverUrl(entry)"
         :alt="entry.title"
-        @error="coverError = true"
+        @error="onCoverError"
       />
       <span v-else class="cover-initial">{{ coverInitial }}</span>
     </div>

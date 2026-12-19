@@ -7,6 +7,7 @@ import {
   deleteEntry,
   getSearchHistory,
   listEntries,
+  listEntryTags,
   recordSearchHistory,
 } from '../api/client'
 import { appearance, setEntryLayout, type EntryLayout } from '../appearance'
@@ -23,7 +24,7 @@ import ShareImportDialog from '../components/ShareImportDialog.vue'
 import BatchTagDialog from '../components/BatchTagDialog.vue'
 import StarMesh from '../components/StarMesh.vue'
 import EntryDetailView from './EntryDetailView.vue'
-import type { Entry, EntryType, SortKey, TagCategory, TagRef } from '../types/api'
+import type { Entry, EntryType, SortKey, TagCategory, TagRatingRange, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 
 /**
@@ -63,6 +64,10 @@ const appliedKeyword = ref('')
 const sort = ref<SortKey>('updated_desc')
 const selectedTypes = ref<EntryType[]>([])
 const ratingMin = ref<number | null>(null)
+/** 已选标签各自的评分范围；没有键的标签视为不限（1–10） */
+const tagRatingRanges = ref<Record<number, TagRatingRange>>({})
+/** 评分范围筛选的提示（例如候选集超过上限时） */
+const ratingNote = ref('')
 const history = ref<string[]>([])
 const entries = ref<Entry[]>([])
 const total = ref(0)
@@ -218,29 +223,136 @@ const isFiltered = computed(
     appliedKeyword.value !== '' ||
     props.selectedTagIds.length > 0 ||
     selectedTypes.value.length > 0 ||
-    ratingMin.value !== null,
+    ratingMin.value !== null ||
+    activeRatingRanges.value.length > 0,
 )
+
+/* ---- 按标签的评分范围 ---- */
+
+/**
+ * 只保留真正收窄了区间的标签（1–10 视为不限）。
+ *
+ * 后端 `GET /api/entries` 目前只有全局的 `rating_min/rating_max`，语义是
+ * "任意一个标签的评分落在范围内"，**没有按标签分别限定的参数**。所以这里先取
+ * 候选集，再并发取每个条目的标签评分，在本地按范围筛选。等成员四补上
+ * "标签 + 范围"的服务端查询后，这段可以换回一次请求。
+ */
+const activeRatingRanges = computed(() =>
+  Object.entries(tagRatingRanges.value)
+    .filter(([, range]) => range.min > 1 || range.max < 10)
+    .map(([id, range]) => ({ tagId: Number(id), min: range.min, max: range.max })),
+)
+
+function onTagRangeUpdate(tagId: number, range: TagRatingRange): void {
+  tagRatingRanges.value = { ...tagRatingRanges.value, [tagId]: range }
+  void load()
+}
+
+function removeTagFilter(tagId: number): void {
+  if (tagId in tagRatingRanges.value) {
+    const next = { ...tagRatingRanges.value }
+    delete next[tagId]
+    tagRatingRanges.value = next
+  }
+  emit('remove-tag', tagId)
+}
+
+/** 标签被取消选中后，丢掉它残留的评分范围 */
+watch(
+  () => props.selectedTagIds,
+  (ids) => {
+    const next: Record<number, TagRatingRange> = {}
+    for (const [key, range] of Object.entries(tagRatingRanges.value)) {
+      if (ids.includes(Number(key))) {
+        next[Number(key)] = range
+      }
+    }
+    tagRatingRanges.value = next
+  },
+)
+
+/** 并发取若干条目的标签评分（限制并发，避免一次打爆连接池） */
+async function loadEntryRatings(
+  ids: number[],
+): Promise<Map<number, Map<number, number | null>>> {
+  const result = new Map<number, Map<number, number | null>>()
+  const queue = [...ids]
+  const worker = async (): Promise<void> => {
+    while (queue.length > 0) {
+      const id = queue.shift()
+      if (id === undefined) {
+        return
+      }
+      try {
+        const tags = await listEntryTags(id)
+        const map = new Map<number, number | null>()
+        for (const item of tags) {
+          map.set(item.tag_id, item.rating)
+        }
+        result.set(id, map)
+      } catch {
+        result.set(id, new Map())
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(6, queue.length) }, () => worker())
+  await Promise.all(workers)
+  return result
+}
 
 /* ---- 拉列表 ---- */
 
 async function load() {
   loading.value = true
   errorMessage.value = ''
+
+  const rangeFilters = activeRatingRanges.value
+  const baseParams = {
+    q: appliedKeyword.value || undefined,
+    type: selectedTypes.value.length > 0 ? selectedTypes.value : undefined,
+    tag_id: props.selectedTagIds.length > 0 ? props.selectedTagIds : undefined,
+    rating_min: ratingMin.value ?? undefined,
+    sort: sort.value,
+  }
+
   try {
-    const page = await listEntries({
-      q: appliedKeyword.value || undefined,
-      type: selectedTypes.value.length > 0 ? selectedTypes.value : undefined,
-      tag_id: props.selectedTagIds.length > 0 ? props.selectedTagIds : undefined,
-      rating_min: ratingMin.value ?? undefined,
-      sort: sort.value,
-      page: 1,
-      page_size: 50,
-    })
-    entries.value = page.items
-    total.value = page.total
+    if (rangeFilters.length === 0) {
+      const page = await listEntries({ ...baseParams, page: 1, page_size: 50 })
+      entries.value = page.items
+      total.value = page.total
+      ratingNote.value = ''
+      return
+    }
+
+    // 有标签评分范围：先多拉一些候选，再本地筛选（上限 5 页 × 200 条）
+    const collected: Entry[] = []
+    let serverTotal = 0
+    let pageNo = 1
+    do {
+      const page = await listEntries({ ...baseParams, page: pageNo, page_size: 200 })
+      serverTotal = page.total
+      collected.push(...page.items)
+      pageNo += 1
+    } while (collected.length < serverTotal && pageNo <= 5)
+
+    const ratings = await loadEntryRatings(collected.map((item) => item.id))
+    const filtered = collected.filter((entry) =>
+      rangeFilters.every(({ tagId, min, max }) => {
+        const rating = ratings.get(entry.id)?.get(tagId)
+        return typeof rating === 'number' && rating >= min && rating <= max
+      }),
+    )
+
+    entries.value = filtered
+    total.value = filtered.length
+    ratingNote.value =
+      serverTotal > collected.length
+        ? `评分范围仅在前 ${collected.length} / ${serverTotal} 个候选中筛选`
+        : ''
   } catch (error) {
     entries.value = []
     total.value = 0
+    ratingNote.value = ''
     errorMessage.value = describeApiError(error, '无法加载条目列表')
   } finally {
     loading.value = false
@@ -366,40 +478,35 @@ async function submitForm() {
           <template v-else>
             <span v-if="loading">加载中…</span>
             <span v-else>共 {{ total }} 个条目</span>
+            <span v-if="ratingNote" class="rating-note">{{ ratingNote }}</span>
             <span v-if="USE_MOCK" class="mock-badge">演示数据</span>
           </template>
         </p>
       </div>
+      <div class="view-switch" role="group" aria-label="条目视图布局">
+        <button class="view-btn"
+                :class="{ active: !starMode && layout === 'list' }"
+                type="button"
+                title="列表视图"
+                :aria-pressed="!starMode && layout === 'list'"
+                @click="chooseLayout('list')">
+          列表
+        </button>
+        <button class="view-btn"
+                :class="{ active: !starMode && layout === 'grid' }"
+                type="button"
+                title="图标视图（封面网格）"
+                :aria-pressed="!starMode && layout === 'grid'"
+                @click="chooseLayout('grid')">
+          图标
+        </button>
+      </div>
       <div class="header-actions">
-        <div class="view-switch" role="group" aria-label="条目视图布局">
-          <button
-            class="view-btn"
-            :class="{ active: !starMode && layout === 'list' }"
-            type="button"
-            title="列表视图"
-            :aria-pressed="!starMode && layout === 'list'"
-            @click="chooseLayout('list')"
-          >
-            列表
-          </button>
-          <button
-            class="view-btn"
-            :class="{ active: !starMode && layout === 'grid' }"
-            type="button"
-            title="图标视图（封面网格）"
-            :aria-pressed="!starMode && layout === 'grid'"
-            @click="chooseLayout('grid')"
-          >
-            图标
-          </button>
-        </div>
-        <button
-          v-if="!starMode"
-          class="btn"
-          :class="{ 'btn-primary': batchMode }"
-          type="button"
-          @click="toggleBatchMode"
-        >
+        <button v-if="!starMode"
+                class="btn"
+                :class="{ 'btn-primary': batchMode }"
+                type="button"
+                @click="toggleBatchMode">
           {{ batchMode ? '退出批量' : '批量' }}
         </button>
         <button class="btn" type="button" @click="showExport = true">导出</button>
@@ -415,13 +522,15 @@ async function submitForm() {
       :types="selectedTypes"
       :rating-min="ratingMin"
       :history="history"
+      :tag-ranges="tagRatingRanges"
       @update:keyword="keyword = $event"
       @update:sort="sort = $event"
       @update:types="selectedTypes = $event"
       @update:rating-min="ratingMin = $event"
+      @update:tag-range="onTagRangeUpdate"
       @pick-history="pickHistory"
       @clear-history="clearHistory"
-      @remove-tag="emit('remove-tag', $event)"
+      @remove-tag="removeTagFilter"
     >
       <template #after-types>
         <button
@@ -635,6 +744,12 @@ async function submitForm() {
   font-size: 11px;
 }
 
+.rating-note {
+  margin-left: 8px;
+  color: var(--warn-ink);
+  font-size: 11.5px;
+}
+
 .create-form {
   display: flex;
   flex-direction: column;
@@ -661,6 +776,8 @@ async function submitForm() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 始终预留滚动条宽度：内容满屏时不抖动；未满一屏时轨道不可见（auto 不生成滑块） */
+  scrollbar-gutter: stable;
 }
 
 /* 星图视图自己管理滚轮缩放，不滚动列表 */

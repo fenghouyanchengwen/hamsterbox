@@ -4,12 +4,14 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   createResource,
   deleteEntry,
+  deleteEntryCover,
   deleteResource,
   getEntry,
   listEntryTags,
   recheckResource,
   removeEntryTag,
   updateEntry,
+  uploadEntryCover,
   upsertEntryTag,
 } from '../api/client'
 import { hasBridge, openResource, pickFiles, waitForBridge } from '../bridge'
@@ -29,7 +31,13 @@ import type {
   TagRef,
 } from '../types/api'
 import { describeApiError } from '../utils/error'
-import { entryCoverUrl, isImagePath } from '../utils/cover'
+import {
+  COVER_MAX_BYTES,
+  COVER_MIME_TYPES,
+  entryCoverUrl,
+  forgetCoverMissing,
+  markCoverMissing,
+} from '../utils/cover'
 import { formatBytes, formatDateTime } from '../utils/format'
 
 /**
@@ -112,6 +120,8 @@ async function loadAll() {
     ])
     resources.value = detail.resources
     entryTags.value = tags
+    // 详情响应带 has_cover，是判断"有没有封面"最准确的一手来源
+    coverPresent.value = detail.has_cover ?? false
   } catch (error) {
     errorMessage.value = describeApiError(error, '无法加载条目详情')
     resources.value = []
@@ -241,14 +251,31 @@ async function removeTag(entryTag: EntryTag) {
 
 const coverBusy = ref(false)
 const coverError = ref(false)
+const coverInput = ref<HTMLInputElement | null>(null)
 
-/** 封面图加载失败时回退首字渐变（后端封面读取路由未提供时也会走这里） */
-const showCoverImage = computed(() => props.entry.has_cover && !coverError.value)
+/**
+ * 是否有封面。
+ *
+ * 从列表点进来的条目可能不带 `has_cover`（列表项模型没有该字段），
+ * 所以这里维护本地状态：先按 props 猜，`loadAll()` 拿到详情后以详情为准，
+ * 上传/清除后再同步更新。
+ */
+const coverPresent = ref(props.entry.has_cover ?? false)
+
+const showCoverImage = computed(() => coverPresent.value && !coverError.value)
+
+function onCoverError(): void {
+  coverError.value = true
+  markCoverMissing(props.entry.id)
+}
 
 watch(
   () => [props.entry.id, props.entry.updated_at],
   () => {
     coverError.value = false
+    if (props.entry.has_cover !== undefined) {
+      coverPresent.value = props.entry.has_cover
+    }
   },
 )
 
@@ -261,39 +288,44 @@ const coverPlaceholderStyle = computed(() => {
 })
 
 async function chooseCover(): Promise<void> {
+  coverInput.value?.click()
+}
+
+/**
+ * 选中文件后：前端先挡明显不合适的（类型、大小），再以原始字节 PUT 给后端。
+ * 后端会按文件头魔数再校验一次并以副本形式保存，所以浏览器窗口里也能用。
+ */
+async function onCoverPicked(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) {
+    return
+  }
+
   errorMessage.value = ''
   infoMessage.value = ''
-  if (!bridgeReady.value) {
-    errorMessage.value =
-      '设置封面需要在桌面窗口中操作：运行 python desktop/launcher.py，在弹出窗口里点「设置封面」。'
-    return
-  }
 
-  let picked: string[]
-  try {
-    picked = await pickFiles()
-  } catch (error) {
-    errorMessage.value = describeApiError(error, '无法打开文件选择器')
+  if (!(COVER_MIME_TYPES as readonly string[]).includes(file.type)) {
+    errorMessage.value = '只支持 PNG、JPEG 或 WebP 格式的图片'
     return
   }
-  if (picked.length === 0) {
-    infoMessage.value = '没有选择文件'
-    return
-  }
-
-  const path = picked[0]
-  if (!isImagePath(path)) {
-    errorMessage.value = '请选择图片文件（png / jpg / jpeg / webp / gif / bmp）'
+  if (file.size > COVER_MAX_BYTES) {
+    errorMessage.value = `封面图片不能超过 ${COVER_MAX_BYTES / (1024 * 1024)} MiB`
     return
   }
 
   coverBusy.value = true
   try {
-    const updated = await updateEntry(props.entry.id, { cover_path: path })
+    const bytes = await file.arrayBuffer()
+    const updated = await uploadEntryCover(props.entry.id, bytes, file.type)
+    forgetCoverMissing(props.entry.id)
+    coverError.value = false
+    coverPresent.value = true
     infoMessage.value = '封面已更新'
     emit('updated', updated)
   } catch (error) {
-    errorMessage.value = describeApiError(error, '设置封面失败')
+    errorMessage.value = describeApiError(error, '上传封面失败')
   } finally {
     coverBusy.value = false
   }
@@ -304,7 +336,10 @@ async function clearCover(): Promise<void> {
   infoMessage.value = ''
   coverBusy.value = true
   try {
-    const updated = await updateEntry(props.entry.id, { cover_path: null })
+    await deleteEntryCover(props.entry.id)
+    markCoverMissing(props.entry.id)
+    coverPresent.value = false
+    const updated = await getEntry(props.entry.id)
     infoMessage.value = '封面已清除'
     emit('updated', updated)
   } catch (error) {
@@ -591,17 +626,24 @@ watch(
               class="cover-img"
               :src="entryCoverUrl(entry)"
               :alt="entry.title"
-              @error="coverError = true"
+              @error="onCoverError"
             />
             <span v-else class="cover-initial">{{ entry.title.slice(0, 1) }}</span>
           </div>
           <div class="cover-actions">
             <div class="cover-buttons">
+              <input
+                ref="coverInput"
+                class="file-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                @change="onCoverPicked"
+              />
               <button class="btn" type="button" :disabled="coverBusy" @click="chooseCover">
-                {{ coverBusy ? '处理中…' : entry.has_cover ? '更换封面' : '设置封面' }}
+                {{ coverBusy ? '处理中…' : coverPresent ? '更换封面' : '设置封面' }}
               </button>
               <button
-                v-if="entry.has_cover"
+                v-if="coverPresent"
                 class="btn btn-ghost"
                 type="button"
                 :disabled="coverBusy"
@@ -611,11 +653,8 @@ watch(
               </button>
             </div>
             <p class="faint">
-              {{
-                bridgeReady
-                  ? '从本机选择一张图片（png / jpg / jpeg / webp / gif / bmp）作为封面，只记录路径，不移动文件。'
-                  : '设置封面需要桌面窗口：浏览器拿不到文件的真实路径。'
-              }}
+              支持 PNG、JPEG、WebP，最大 {{ COVER_MAX_BYTES / (1024 * 1024) }} MiB。
+              上传后由软件保存一份副本，原文件不受影响。
             </p>
           </div>
         </div>
@@ -921,6 +960,10 @@ watch(
 .cover-buttons {
   display: flex;
   gap: 6px;
+}
+
+.file-input {
+  display: none;
 }
 
 /* ---- 编辑表单 ---- */

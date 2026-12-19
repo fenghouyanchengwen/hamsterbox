@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import { entryTypeLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
-import { entryCoverUrl } from '../utils/cover'
+import { entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
 
 /**
  * 图标视图下的条目瓦片。
@@ -36,7 +36,7 @@ const coverStyle = computed(() => {
 const initial = computed(() => props.entry.title.slice(0, 1))
 const typeLabel = computed(() => entryTypeLabel(props.entry.type))
 
-/** 封面图加载失败时回退首字渐变（后端封面读取路由尚未提供时也会走这里） */
+/** 封面图加载失败时回退首字渐变；列表项没有 has_cover 时先尝试再回退 */
 const coverError = ref(false)
 watch(
   () => [props.entry.id, props.entry.updated_at],
@@ -44,7 +44,12 @@ watch(
     coverError.value = false
   },
 )
-const showCoverImage = computed(() => props.entry.has_cover && !coverError.value)
+const showCoverImage = computed(() => shouldLoadCover(props.entry) && !coverError.value)
+
+function onCoverError(): void {
+  coverError.value = true
+  markCoverMissing(props.entry.id)
+}
 </script>
 
 <template>
@@ -61,7 +66,7 @@ const showCoverImage = computed(() => props.entry.has_cover && !coverError.value
         class="cover-img"
         :src="entryCoverUrl(entry)"
         :alt="entry.title"
-        @error="coverError = true"
+        @error="onCoverError"
       />
       <span v-else class="initial">{{ initial }}</span>
       <span class="type">{{ typeLabel }}</span>

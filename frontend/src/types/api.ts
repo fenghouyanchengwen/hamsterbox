@@ -68,10 +68,13 @@ export interface Entry {
   /** temporary 是分享时派生的隐藏条目，不出现在列表与检索里 */
   lifecycle_state: LifecycleState
   /**
-   * 是否有封面。后端不再返回 cover_path（契约要求不泄露本地绝对路径），
-   * 只给一个布尔值。封面图的读取方式尚未定（需要后端提供图片接口或走桥）。
+   * 是否有封面。后端不返回 cover_path（不泄露本地路径），封面由
+   * `GET /api/entries/{id}/cover` 提供。
+   *
+   * **列表接口的 `EntryListItem` 目前不含该字段**（只有详情与写入响应有），
+   * 因此这里是可选的：`undefined` 表示未知，前端会先尝试加载封面再回退占位。
    */
-  has_cover: boolean
+  has_cover?: boolean
   created_at: string
   updated_at: string
 }
@@ -199,6 +202,10 @@ export const API_ERROR_CODES = [
   'RESOURCE_DELETE_CONFIRM_REQUIRED',
   'RESOURCE_SHARED_CONFIRM_REQUIRED',
   'RESOURCE_RECYCLE_FAILED',
+  // 封面（副本式托管）
+  'ENTRY_COVER_NOT_FOUND',
+  'ENTRY_COVER_INVALID',
+  'ENTRY_COVER_TOO_LARGE',
   // 标签与评分（docs/tag-rating-contract.md §6）
   'TAG_CATEGORY_NOT_FOUND',
   'TAG_NOT_FOUND',
@@ -233,8 +240,13 @@ export function isApiErrorCode(value: string): value is ApiErrorCode {
 /* 请求载荷                                                            */
 /* ------------------------------------------------------------------ */
 
-export interface EntryListParams {
-  q?: string
+/** 某个已选标签的评分范围（1–10 的闭区间；1–10 视为"不限"） */
+export interface TagRatingRange {
+  min: number
+  max: number
+}
+
+export interface EntryListParams {  q?: string
   type?: EntryType[]
   /** 可重复。注意：tag-rating-contract §8 写的是 tag_ids，两处不一致，待成员四确认 */
   tag_id?: number[]

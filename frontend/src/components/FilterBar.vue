@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import { ENTRY_TYPE_OPTIONS, SORT_OPTIONS } from '../constants/labels'
-import type { EntryType, SortKey, TagRef } from '../types/api'
+import type { EntryType, SortKey, TagRatingRange, TagRef } from '../types/api'
 import TagChip from './TagChip.vue'
+import TagRangeSlider from './TagRangeSlider.vue'
 
 /** 检索与筛选栏：关键词、类型、评分下限、排序、标签与历史。组件不保管状态。 */
 const props = defineProps<{
@@ -13,6 +14,8 @@ const props = defineProps<{
   types: EntryType[]
   ratingMin: number | null
   history: string[]
+  /** 已选标签各自的评分范围；未出现的标签按"不限"处理 */
+  tagRanges: Record<number, TagRatingRange>
 }>()
 
 const emit = defineEmits<{
@@ -23,11 +26,47 @@ const emit = defineEmits<{
   (e: 'pick-history', value: string): void
   (e: 'clear-history'): void
   (e: 'remove-tag', tagId: number): void
+  (e: 'update:tag-range', tagId: number, range: TagRatingRange): void
 }>()
 
 const RATING_OPTIONS = [6, 8, 9]
 
+/** 当前展开评分范围的标签（同一时间只展开一个，保持整行不那么臃肿） */
+const expandedTagId = ref<number | null>(null)
+
 const showHistory = computed(() => props.keyword.trim() === '' && props.history.length > 0)
+
+function rangeOf(tagId: number): TagRatingRange {
+  return props.tagRanges[tagId] ?? { min: 1, max: 10 }
+}
+
+function isRangeFiltered(tagId: number): boolean {
+  const range = rangeOf(tagId)
+  return range.min > 1 || range.max < 10
+}
+
+/** 标签名后的文本：当前筛选范围 */
+function rangeLabel(tagId: number): string {
+  const { min, max } = rangeOf(tagId)
+  if (min <= 1 && max >= 10) {
+    return '评分不限'
+  }
+  if (min <= 1) {
+    return `评分 ≤ ${max}`
+  }
+  if (max >= 10) {
+    return `评分 ≥ ${min}`
+  }
+  return `评分 ${min}–${max}`
+}
+
+function toggleExpand(tagId: number): void {
+  expandedTagId.value = expandedTagId.value === tagId ? null : tagId
+}
+
+function handleRangeChange(tagId: number, range: TagRatingRange): void {
+  emit('update:tag-range', tagId, range)
+}
 
 function handleKeyword(event: Event) {
   emit('update:keyword', (event.target as HTMLInputElement).value)
@@ -102,15 +141,42 @@ function toggleType(type: EntryType) {
 
     <div v-if="activeTags.length > 0" class="active-tags">
       <span class="faint">筛选：</span>
-      <TagChip
+
+      <div
         v-for="tag in activeTags"
         :key="tag.id"
-        :name="tag.name"
-        :color="tag.color"
-        active
-        removable
-        @remove="emit('remove-tag', tag.id)"
-      />
+        class="tag-filter"
+        :class="{ expanded: expandedTagId === tag.id }"
+      >
+        <div class="tag-filter-head">
+          <TagChip
+            :name="tag.name"
+            :color="tag.color"
+            active
+            removable
+            @click="toggleExpand(tag.id)"
+            @remove="emit('remove-tag', tag.id)"
+          />
+          <button
+            class="range-text"
+            :class="{ filtered: isRangeFiltered(tag.id) }"
+            type="button"
+            :title="expandedTagId === tag.id ? '收起评分范围' : '展开设置评分范围'"
+            @click="toggleExpand(tag.id)"
+          >
+            {{ rangeLabel(tag.id) }}
+            <span class="caret" aria-hidden="true">{{ expandedTagId === tag.id ? '▴' : '▾' }}</span>
+          </button>
+        </div>
+
+        <TagRangeSlider
+          v-if="expandedTagId === tag.id"
+          :range="rangeOf(tag.id)"
+          :color="tag.color"
+          @change="handleRangeChange(tag.id, $event)"
+        />
+      </div>
+
       <slot name="after-active-tags" />
     </div>
   </div>
@@ -127,7 +193,7 @@ function toggleType(type: EntryType) {
 .search-wrap {
   position: relative;
   flex: 1;
-  min-width: 140px;
+  min-width: 250px;
 }
 
 .search {
@@ -176,7 +242,7 @@ function toggleType(type: EntryType) {
 }
 
 .sort {
-  width: 96px;
+  width: 108px;
 }
 
 .rating {
@@ -210,5 +276,58 @@ function toggleType(type: EntryType) {
   align-items: center;
   gap: 6px;
   width: 100%;
+}
+
+/* 单个已选标签：默认是行内小胶囊，展开后占满整行并显示滑轨 */
+.tag-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.tag-filter.expanded {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.tag-filter-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.tag-filter.expanded .range-text {
+  flex: 1;
+}
+
+.range-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.range-text:hover {
+  color: var(--text);
+  background: var(--panel-alt);
+}
+
+/* 已应用评分范围时用强调色，表明这一条正在生效 */
+.range-text.filtered {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.caret {
+  font-size: 10px;
 }
 </style>
