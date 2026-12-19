@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { entryTypeLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
+import { entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
 import { formatDate } from '../utils/format'
 
 /**
@@ -41,6 +42,24 @@ const coverStyle = computed(() => {
 const coverInitial = computed(() => props.entry.title.slice(0, 1))
 
 const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+
+/**
+ * 封面图加载失败时回退到首字渐变占位。
+ * 列表项可能不带 `has_cover`（未知），此时先尝试加载，失败再记住"无封面"。
+ */
+const coverError = ref(false)
+watch(
+  () => [props.entry.id, props.entry.updated_at],
+  () => {
+    coverError.value = false
+  },
+)
+const showCoverImage = computed(() => shouldLoadCover(props.entry) && !coverError.value)
+
+function onCoverError(): void {
+  coverError.value = true
+  markCoverMissing(props.entry.id)
+}
 </script>
 
 <template>
@@ -59,7 +78,14 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
       @change="emit('select', entry)"
     />
     <div class="cover" :style="coverStyle">
-      <span class="cover-initial">{{ coverInitial }}</span>
+      <img
+        v-if="showCoverImage"
+        class="cover-img"
+        :src="entryCoverUrl(entry)"
+        :alt="entry.title"
+        @error="onCoverError"
+      />
+      <span v-else class="cover-initial">{{ coverInitial }}</span>
     </div>
 
     <div class="body">
@@ -130,6 +156,13 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
   font-size: 24px;
   font-weight: 600;
   text-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .body {

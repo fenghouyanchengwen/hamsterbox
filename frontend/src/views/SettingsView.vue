@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { getVersion } from '../api/client'
-import { appearance, setDensity, setEntryLayout, setTheme, type Density, type EntryLayout, type ThemeMode } from '../appearance'
+import { appearance, setDensity, setTheme, type Density, type ThemeMode } from '../appearance'
 import TagManager from '../components/TagManager.vue'
 
 /**
@@ -34,11 +34,6 @@ const themeOptions: { value: ThemeMode; label: string }[] = [
 const densityOptions: { value: Density; label: string }[] = [
   { value: 'comfortable', label: '舒适' },
   { value: 'compact', label: '紧凑' },
-]
-
-const layoutOptions: { value: EntryLayout; label: string }[] = [
-  { value: 'list', label: '列表' },
-  { value: 'grid', label: '图标' },
 ]
 
 const version = ref('—')
@@ -131,30 +126,9 @@ const themeNote = computed(() => {
           </div>
         </div>
 
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">条目视图</span>
-            <span class="badge">{{ appearance.entryLayout === 'grid' ? '图标视图' : '列表视图' }}</span>
-          </div>
-          <div class="panel-body">
-            <div class="segmented">
-              <button
-                v-for="option in layoutOptions"
-                :key="option.value"
-                class="segmented-item"
-                :class="{ active: appearance.entryLayout === option.value }"
-                type="button"
-                @click="setEntryLayout(option.value)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-            <p class="faint">
-              列表视图一行显示标题、类型与简介，信息更全；
-              图标视图按封面网格排布，一屏能看到更多条目，适合按封面找东西。
-            </p>
-          </div>
-        </div>
+        <p class="faint moved-hint">
+          条目视图（列表 / 图标）的切换已移到「全部条目」页顶部，随用随切。
+        </p>
 
         <div class="panel">
           <div class="panel-head">

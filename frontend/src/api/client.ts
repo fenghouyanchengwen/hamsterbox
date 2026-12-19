@@ -849,6 +849,46 @@ export async function commitShareImport(
 }
 
 /* ------------------------------------------------------------------ */
+/* 封面（副本式：后端托管图片字节）                                     */
+/* ------------------------------------------------------------------ */
+
+/** 上传后后端按魔数校验 PNG / JPEG / WebP 并托管副本；返回最新的 EntryRead。 */
+export async function uploadEntryCover(
+  entryId: number,
+  data: ArrayBuffer,
+  contentType: string,
+): Promise<Entry> {
+  if (USE_MOCK) {
+    const target = mockEntries.find((item) => item.id === entryId)
+    if (!target) {
+      fail(404, 'ENTRY_NOT_FOUND', `条目 ${entryId} 不存在`)
+    }
+    target.has_cover = true
+    target.updated_at = new Date().toISOString()
+    return delay(target)
+  }
+  return request<Entry>(`/entries/${entryId}/cover`, {
+    method: 'PUT',
+    headers: { 'Content-Type': contentType },
+    body: data,
+  })
+}
+
+/** 清除封面；后端同时删除托管副本并清理无引用的文件。 */
+export async function deleteEntryCover(entryId: number): Promise<void> {
+  if (USE_MOCK) {
+    const target = mockEntries.find((item) => item.id === entryId)
+    if (target) {
+      target.has_cover = false
+      target.updated_at = new Date().toISOString()
+    }
+    await delay(undefined)
+    return
+  }
+  await request<void>(`/entries/${entryId}/cover`, { method: 'DELETE' })
+}
+
+/* ------------------------------------------------------------------ */
 /* 安全删除（Beta 一）                                                 */
 /* ------------------------------------------------------------------ */
 

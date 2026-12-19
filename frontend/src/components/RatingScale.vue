@@ -97,12 +97,17 @@ function pick(value: number): void {
   flex: none;
 }
 
-/* 两层字形完全重合；点亮层靠 clip-path 露出左半或全部，不参与布局 */
+/* 两层字形完全重合；点亮层靠 clip-path 露出左半或全部，不参与布局。
+   注意必须让字形在 19px 的星格里**居中**：否则 50% 的裁切线落在字形中心偏右，
+   半星看起来会多出/少掉一小截（用户反馈的"图形未居于按钮中心"）。 */
 .glyph {
   position: absolute;
   inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 17px;
-  line-height: 19px;
+  line-height: 1;
   white-space: nowrap;
 }
 

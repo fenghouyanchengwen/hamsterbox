@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { getHealth, listTagCategories, listTags } from './api/client'
+import { appearance } from './appearance'
 import EmptyState from './components/EmptyState.vue'
 import TagChip from './components/TagChip.vue'
 import { USE_MOCK } from './config'
@@ -28,6 +29,18 @@ const selectedEntry = ref<Entry | null>(null)
 const libraryStarMode = ref(false)
 /** 星图模式始终占满列表+详情两栏；详情改由星图内的浮层抽屉展示 */
 const starExpanded = computed(() => libraryStarMode.value)
+
+/**
+ * 图标视图下、还没选中条目时，让条目总览占满「列表 + 详情」两栏；
+ * 一旦选中某个条目就收缩回默认列表宽度，右侧出现详情（与星图模式互不干扰）。
+ */
+const gridExpanded = computed(
+  () =>
+    pane.value === 'library' &&
+    appearance.value.entryLayout === 'grid' &&
+    selectedEntry.value === null &&
+    !libraryStarMode.value,
+)
 const selectedTagIds = ref<number[]>([])
 const categories = ref<TagCategory[]>([])
 const tags = ref<Tag[]>([])
@@ -241,7 +254,7 @@ function handleUpdated(entry: Entry) {
 
     <!-- 第二、三栏：列表 + 详情；设置页占满这两栏 -->
     <template v-if="pane === 'library'">
-      <section class="list-pane" :class="{ 'star-expanded': starExpanded }">
+      <section class="list-pane" :class="{ 'star-expanded': starExpanded, expanded: gridExpanded }">
         <LibraryView
           :tag-refs="tagRefs"
           :categories="categories"
@@ -258,7 +271,7 @@ function handleUpdated(entry: Entry) {
         />
       </section>
 
-      <section v-if="!starExpanded" class="detail-pane">
+      <section v-if="!starExpanded && !gridExpanded" class="detail-pane">
         <EntryDetailView
           v-if="selectedEntry"
           :entry="selectedEntry"
@@ -479,6 +492,14 @@ function handleUpdated(entry: Entry) {
 
 /* 星图模式下未选中条目时，把详情栏让给星图，避免只在 380px 里挤 */
 .list-pane.star-expanded {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  border-right: none;
+}
+
+/* 图标视图且未选中条目：总览铺满两栏，详情栏暂时不渲染 */
+.list-pane.expanded {
   flex: 1;
   width: auto;
   min-width: 0;

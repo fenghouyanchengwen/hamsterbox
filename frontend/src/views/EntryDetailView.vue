@@ -4,12 +4,14 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   createResource,
   deleteEntry,
+  deleteEntryCover,
   deleteResource,
   getEntry,
   listEntryTags,
   recheckResource,
   removeEntryTag,
   updateEntry,
+  uploadEntryCover,
   upsertEntryTag,
 } from '../api/client'
 import { hasBridge, openResource, pickFiles, waitForBridge } from '../bridge'
@@ -29,6 +31,13 @@ import type {
   TagRef,
 } from '../types/api'
 import { describeApiError } from '../utils/error'
+import {
+  COVER_MAX_BYTES,
+  COVER_MIME_TYPES,
+  entryCoverUrl,
+  forgetCoverMissing,
+  markCoverMissing,
+} from '../utils/cover'
 import { formatBytes, formatDateTime } from '../utils/format'
 
 /**
@@ -111,6 +120,8 @@ async function loadAll() {
     ])
     resources.value = detail.resources
     entryTags.value = tags
+    // 详情响应带 has_cover，是判断"有没有封面"最准确的一手来源
+    coverPresent.value = detail.has_cover ?? false
   } catch (error) {
     errorMessage.value = describeApiError(error, '无法加载条目详情')
     resources.value = []
@@ -233,6 +244,108 @@ async function removeTag(entryTag: EntryTag) {
     emit('updated', props.entry)
   } catch (error) {
     errorMessage.value = describeApiError(error, '移出标签失败')
+  }
+}
+
+/* ---- 封面 ---- */
+
+const coverBusy = ref(false)
+const coverError = ref(false)
+const coverInput = ref<HTMLInputElement | null>(null)
+
+/**
+ * 是否有封面。
+ *
+ * 从列表点进来的条目可能不带 `has_cover`（列表项模型没有该字段），
+ * 所以这里维护本地状态：先按 props 猜，`loadAll()` 拿到详情后以详情为准，
+ * 上传/清除后再同步更新。
+ */
+const coverPresent = ref(props.entry.has_cover ?? false)
+
+const showCoverImage = computed(() => coverPresent.value && !coverError.value)
+
+function onCoverError(): void {
+  coverError.value = true
+  markCoverMissing(props.entry.id)
+}
+
+watch(
+  () => [props.entry.id, props.entry.updated_at],
+  () => {
+    coverError.value = false
+    if (props.entry.has_cover !== undefined) {
+      coverPresent.value = props.entry.has_cover
+    }
+  },
+)
+
+/** 占位渐变色：与卡片/瓦片保持一致，用条目 id 派生 */
+const coverPlaceholderStyle = computed(() => {
+  const hue = (props.entry.id * 47) % 360
+  return {
+    backgroundImage: `linear-gradient(135deg, hsl(${hue}, 70%, 90%), hsl(${(hue + 40) % 360}, 65%, 80%))`,
+  }
+})
+
+async function chooseCover(): Promise<void> {
+  coverInput.value?.click()
+}
+
+/**
+ * 选中文件后：前端先挡明显不合适的（类型、大小），再以原始字节 PUT 给后端。
+ * 后端会按文件头魔数再校验一次并以副本形式保存，所以浏览器窗口里也能用。
+ */
+async function onCoverPicked(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) {
+    return
+  }
+
+  errorMessage.value = ''
+  infoMessage.value = ''
+
+  if (!(COVER_MIME_TYPES as readonly string[]).includes(file.type)) {
+    errorMessage.value = '只支持 PNG、JPEG 或 WebP 格式的图片'
+    return
+  }
+  if (file.size > COVER_MAX_BYTES) {
+    errorMessage.value = `封面图片不能超过 ${COVER_MAX_BYTES / (1024 * 1024)} MiB`
+    return
+  }
+
+  coverBusy.value = true
+  try {
+    const bytes = await file.arrayBuffer()
+    const updated = await uploadEntryCover(props.entry.id, bytes, file.type)
+    forgetCoverMissing(props.entry.id)
+    coverError.value = false
+    coverPresent.value = true
+    infoMessage.value = '封面已更新'
+    emit('updated', updated)
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '上传封面失败')
+  } finally {
+    coverBusy.value = false
+  }
+}
+
+async function clearCover(): Promise<void> {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  coverBusy.value = true
+  try {
+    await deleteEntryCover(props.entry.id)
+    markCoverMissing(props.entry.id)
+    coverPresent.value = false
+    const updated = await getEntry(props.entry.id)
+    infoMessage.value = '封面已清除'
+    emit('updated', updated)
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '清除封面失败')
+  } finally {
+    coverBusy.value = false
   }
 }
 
@@ -501,6 +614,52 @@ watch(
         </ul>
       </section>
 
+      <!-- 封面 -->
+      <section class="section">
+        <div class="section-head">
+          <h3 class="section-title">封面</h3>
+        </div>
+        <div class="cover-row">
+          <div class="cover-preview" :style="coverPlaceholderStyle">
+            <img
+              v-if="showCoverImage"
+              class="cover-img"
+              :src="entryCoverUrl(entry)"
+              :alt="entry.title"
+              @error="onCoverError"
+            />
+            <span v-else class="cover-initial">{{ entry.title.slice(0, 1) }}</span>
+          </div>
+          <div class="cover-actions">
+            <div class="cover-buttons">
+              <input
+                ref="coverInput"
+                class="file-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                @change="onCoverPicked"
+              />
+              <button class="btn" type="button" :disabled="coverBusy" @click="chooseCover">
+                {{ coverBusy ? '处理中…' : coverPresent ? '更换封面' : '设置封面' }}
+              </button>
+              <button
+                v-if="coverPresent"
+                class="btn btn-ghost"
+                type="button"
+                :disabled="coverBusy"
+                @click="clearCover"
+              >
+                清除封面
+              </button>
+            </div>
+            <p class="faint">
+              支持 PNG、JPEG、WebP，最大 {{ COVER_MAX_BYTES / (1024 * 1024) }} MiB。
+              上传后由软件保存一份副本，原文件不受影响。
+            </p>
+          </div>
+        </div>
+      </section>
+
       <!-- 简介 -->
       <section class="section">
         <h3 class="section-title">简介</h3>
@@ -755,6 +914,56 @@ watch(
   font-size: 13px;
   color: var(--text-dim);
   font-weight: 600;
+}
+
+/* ---- 封面 ---- */
+
+.cover-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cover-preview {
+  flex: none;
+  width: 72px;
+  height: 96px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cover-initial {
+  color: #fff;
+  font-size: 28px;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.cover-actions {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cover-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.file-input {
+  display: none;
 }
 
 /* ---- 编辑表单 ---- */

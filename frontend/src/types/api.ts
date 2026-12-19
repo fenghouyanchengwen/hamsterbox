@@ -68,10 +68,13 @@ export interface Entry {
   /** temporary 是分享时派生的隐藏条目，不出现在列表与检索里 */
   lifecycle_state: LifecycleState
   /**
-   * 是否有封面。后端不再返回 cover_path（契约要求不泄露本地绝对路径），
-   * 只给一个布尔值。封面图的读取方式尚未定（需要后端提供图片接口或走桥）。
+   * 是否有封面。后端不返回 cover_path（不泄露本地路径），封面由
+   * `GET /api/entries/{id}/cover` 提供。
+   *
+   * **列表接口的 `EntryListItem` 目前不含该字段**（只有详情与写入响应有），
+   * 因此这里是可选的：`undefined` 表示未知，前端会先尝试加载封面再回退占位。
    */
-  has_cover: boolean
+  has_cover?: boolean
   created_at: string
   updated_at: string
 }
@@ -181,6 +184,7 @@ export interface ApiErrorBody {
 export const API_ERROR_CODES = [
   // 条目与资源（docs/api/entries-resources.md §3.2）
   'ENTRY_NOT_FOUND',
+  'ENTRY_LIFECYCLE_INVALID',
   'RESOURCE_NOT_FOUND',
   'RESOURCE_LINK_NOT_FOUND',
   'RESOURCE_FILE_MISSING',
@@ -189,6 +193,19 @@ export const API_ERROR_CODES = [
   'RESOURCE_ACCESS_DENIED',
   'RESOURCE_ALREADY_LINKED',
   'RESOURCE_OPEN_FAILED',
+  'RESOURCE_CONFLICT',
+  'RESOURCE_INVALID_STATE',
+  'RESOURCE_VALIDATION_FAILED',
+  'RESOURCE_ID_INVALID',
+  'RESOURCE_REVEAL_FAILED',
+  // 安全删除（Beta 一：移入系统回收站）
+  'RESOURCE_DELETE_CONFIRM_REQUIRED',
+  'RESOURCE_SHARED_CONFIRM_REQUIRED',
+  'RESOURCE_RECYCLE_FAILED',
+  // 封面（副本式托管）
+  'ENTRY_COVER_NOT_FOUND',
+  'ENTRY_COVER_INVALID',
+  'ENTRY_COVER_TOO_LARGE',
   // 标签与评分（docs/tag-rating-contract.md §6）
   'TAG_CATEGORY_NOT_FOUND',
   'TAG_NOT_FOUND',
@@ -201,7 +218,13 @@ export const API_ERROR_CODES = [
   'TAG_NAME_INVALID',
   'TAG_CATEGORY_COLOR_INVALID',
   'RATING_OUT_OF_RANGE',
+  'RATING_RANGE_INVALID',
   'ENTRY_REVIEW_TOO_LONG',
+  // 分享包（Beta 二）
+  'SHARE_PACKAGE_INVALID',
+  'SHARE_EXPORT_INVALID',
+  'SHARE_IMPORT_CONFLICT',
+  'SHARE_IMPORT_SELECTION_INVALID',
   // 通用
   'VALIDATION_ERROR',
   'UNKNOWN',
@@ -217,8 +240,13 @@ export function isApiErrorCode(value: string): value is ApiErrorCode {
 /* 请求载荷                                                            */
 /* ------------------------------------------------------------------ */
 
-export interface EntryListParams {
-  q?: string
+/** 某个已选标签的评分范围（1–10 的闭区间；1–10 视为"不限"） */
+export interface TagRatingRange {
+  min: number
+  max: number
+}
+
+export interface EntryListParams {  q?: string
   type?: EntryType[]
   /** 可重复。注意：tag-rating-contract §8 写的是 tag_ids，两处不一致，待成员四确认 */
   tag_id?: number[]

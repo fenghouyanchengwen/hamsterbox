@@ -57,9 +57,15 @@ declare global {
   }
 }
 
-/** 当前是否运行在 PyWebView 窗口里（而不是普通浏览器） */
+/**
+ * 当前是否运行在 PyWebView 窗口里（而不是普通浏览器）。
+ *
+ * 必须先判断 `window` 本身是否存在：原写法 `typeof window.pywebview` 在
+ * SSR / Node 环境下会抛 `ReferenceError: window is not defined`，
+ * 让任何服务端预渲染或渲染测试直接失败。
+ */
 export function hasBridge(): boolean {
-  return typeof window.pywebview !== 'undefined'
+  return typeof window !== 'undefined' && typeof window.pywebview !== 'undefined'
 }
 
 /** 等桥就绪。界面可以据此启用/禁用依赖原生的按钮 */
