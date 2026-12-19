@@ -1,6 +1,6 @@
 """只读分享包预览；不修改数据库，也不将 ZIP 解压到磁盘。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -11,11 +11,15 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
 from app.application.errors import CodedApplicationError
-from app.application.share_export import MAX_MANIFEST_BYTES, VALIDATOR
+from app.application.share_export import (
+    COVER_MEDIA_TYPES,
+    MAX_ARCHIVE_BYTES,
+    MAX_COVER_BYTES,
+    MAX_MANIFEST_BYTES,
+    VALIDATOR,
+)
 from app.domain.share_package_schema import SHARE_PACKAGE_V1_SCHEMA
 
-MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
-MAX_COVER_BYTES = 5 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 10001
 COVER_NAME = re.compile(r"^covers/[0-9a-f]{64}\.(png|jpg|jpeg|webp)$")
 
@@ -31,6 +35,15 @@ class SharePreviewError(CodedApplicationError, ValueError):
 class SharePreview:
     manifest: dict
     warnings: tuple[str, ...]
+    # 通过校验的封面内容，键为包内路径；只在内存中保存，导入确认后才落盘。
+    covers: dict[str, bytes] = field(default_factory=dict)
+
+    def cover_status(self, entry: dict) -> str:
+        """条目封面状态：none 无封面，valid 可保存，invalid 缺失或校验失败。"""
+        cover = entry["cover"]
+        if cover is None:
+            return "none"
+        return "valid" if cover["archive_path"] in self.covers else "invalid"
 
 
 def _unique_json_object(pairs):
@@ -135,7 +148,7 @@ def _check_semantics(manifest):
 
 
 def preview_share_package(data: bytes) -> SharePreview:
-    """验证包并返回元数据及封面警告；不自动匹配本地文件或执行导入。"""
+    """验证包并返回元数据、封面警告和通过校验的封面内容；不自动匹配本地文件或执行导入。"""
     if not isinstance(data, bytes) or len(data) > MAX_ARCHIVE_BYTES:
         raise SharePreviewError("分享包内容无效或超过大小限制")
     try:
@@ -172,7 +185,7 @@ def preview_share_package(data: bytes) -> SharePreview:
             manifest = _project_known_fields(manifest, SHARE_PACKAGE_V1_SCHEMA)
             json.dumps(manifest, ensure_ascii=False).encode("utf-8")
             _check_semantics(manifest)
-            warnings, referenced = [], set()
+            warnings, referenced, covers = [], set(), {}
             for entry in manifest["entries"]:
                 cover = entry["cover"]
                 if cover is None:
@@ -188,7 +201,6 @@ def preview_share_package(data: bytes) -> SharePreview:
                     warnings.append("条目封面读取失败")
                     continue
                 extension = path.rsplit(".", 1)[-1]
-                media = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
                 signature_ok = (
                     (extension == "png" and content.startswith(b"\x89PNG\r\n\x1a\n"))
                     or (extension in ("jpg", "jpeg") and content.startswith(b"\xff\xd8\xff"))
@@ -196,11 +208,13 @@ def preview_share_package(data: bytes) -> SharePreview:
                 )
                 if (len(content) != cover["size_bytes"] or sha256(content).hexdigest() != cover["sha256"]
                         or not path.split("/")[-1].startswith(cover["sha256"] + ".")
-                        or cover["media_type"] != media[extension] or not signature_ok):
+                        or cover["media_type"] != COVER_MEDIA_TYPES[extension] or not signature_ok):
                     warnings.append("条目封面校验失败")
+                    continue
+                covers[path] = content
             if any(name != "manifest.json" and name not in referenced for name in names):
                 raise SharePreviewError("分享包含未引用的文件")
-            return SharePreview(manifest=manifest, warnings=tuple(warnings))
+            return SharePreview(manifest=manifest, warnings=tuple(warnings), covers=covers)
     except SharePreviewError:
         raise
     except (OSError, BadZipFile, RuntimeError, EOFError, zlib.error, ValueError) as exc:

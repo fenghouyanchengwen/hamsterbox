@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { getHealth, listTagCategories, listTags } from './api/client'
-import { appearance } from './appearance'
 import EmptyState from './components/EmptyState.vue'
 import TagChip from './components/TagChip.vue'
 import { USE_MOCK } from './config'
@@ -25,17 +24,10 @@ type Pane = 'library' | 'recycle' | 'settings' | 'stats'
 
 const pane = ref<Pane>('library')
 const selectedEntry = ref<Entry | null>(null)
-
-/**
- * 图标视图下、还没选中条目时，让条目总览占满「列表 + 详情」两栏；
- * 一旦选中某个条目，就收缩回默认列表宽度，右侧出现详情。
- */
-const expandList = computed(
-  () =>
-    pane.value === 'library' &&
-    appearance.value.entryLayout === 'grid' &&
-    selectedEntry.value === null,
-)
+/** 星图视图：由 LibraryView 上报，用于让星图占满列表+详情两栏 */
+const libraryStarMode = ref(false)
+/** 星图模式始终占满列表+详情两栏；详情改由星图内的浮层抽屉展示 */
+const starExpanded = computed(() => libraryStarMode.value)
 const selectedTagIds = ref<number[]>([])
 const categories = ref<TagCategory[]>([])
 const tags = ref<Tag[]>([])
@@ -249,20 +241,24 @@ function handleUpdated(entry: Entry) {
 
     <!-- 第二、三栏：列表 + 详情；设置页占满这两栏 -->
     <template v-if="pane === 'library'">
-      <section class="list-pane" :class="{ expanded: expandList }">
+      <section class="list-pane" :class="{ 'star-expanded': starExpanded }">
         <LibraryView
           :tag-refs="tagRefs"
           :categories="categories"
           :selected-tag-ids="selectedTagIds"
           :selected-id="selectedEntry ? selectedEntry.id : null"
           :refresh-token="refreshToken"
+          :star-mode="libraryStarMode"
           @select="selectEntry"
           @remove-tag="toggleTag"
           @changed="loadTaxonomy"
+          @star-mode-change="libraryStarMode = $event"
+          @entry-updated="handleUpdated"
+          @entry-removed="handleRemoved"
         />
       </section>
 
-      <section v-if="!expandList" class="detail-pane">
+      <section v-if="!starExpanded" class="detail-pane">
         <EntryDetailView
           v-if="selectedEntry"
           :entry="selectedEntry"
@@ -481,10 +477,11 @@ function handleUpdated(entry: Entry) {
   background: var(--bg);
 }
 
-/* 图标视图且未选中条目：列表铺满两栏，详情栏暂时不渲染 */
-.list-pane.expanded {
+/* 星图模式下未选中条目时，把详情栏让给星图，避免只在 380px 里挤 */
+.list-pane.star-expanded {
   flex: 1;
   width: auto;
+  min-width: 0;
   border-right: none;
 }
 

@@ -3,15 +3,17 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
+import os
 from pathlib import Path
 import stat
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.application.errors import CodedApplicationError
 from app.application.share_export import ShareExportError, fingerprint_file
 from app.application.share_preview import preview_share_package, preview_tag_color_groups
 from app.db.share_import_repository import ShareImportRepository
 from app.db.records import normalize_tag_name
+from app.db.session import covers_directory
 
 
 class ShareImportSelectionError(CodedApplicationError):
@@ -191,6 +193,7 @@ def preview_import(
             {
                 "share_id": entry["share_id"],
                 "status": "conflict" if repository.has_entry(entry["share_id"]) else "new",
+                "cover_status": package.cover_status(entry),
                 "tag_conflicts": _ratings(entry, categories, default.id if default else None)[1],
                 "resources": [item.to_response() for item in matches[entry["share_id"]]],
             }
@@ -228,6 +231,37 @@ def _write_resources(
     return results
 
 
+def _save_cover(directory: Path, archive_path: str, content: bytes, written: list[Path]) -> Path:
+    """按摘要命名保存封面；同一封面已存在且内容一致时直接复用。"""
+    target = directory / archive_path.split("/")[-1]
+    try:
+        if target.is_file() and sha256(target.read_bytes()).digest() == sha256(content).digest():
+            return target
+    except OSError:
+        pass
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = directory / f".{target.name}.{uuid4().hex}.tmp"
+    try:
+        with open(temporary, "xb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+    written.append(target)
+    return target
+
+
+def _cleanup_covers(written: list[Path]) -> None:
+    for path in written:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def import_package(
     repository: ShareImportRepository,
     data: bytes,
@@ -235,6 +269,7 @@ def import_package(
     selected: list[UUID],
     assignments: list[str],
     choices: list[str] | None = None,
+    covers_dir: Path | None = None,
 ) -> dict:
     if sha256(data).hexdigest() != preview_sha256:
         raise ShareImportConflictError("分享包在预览后发生变化，请重新预览")
@@ -250,32 +285,52 @@ def import_package(
 
     now = datetime.now(timezone.utc)
     imported, skipped = [], []
-    with repository.transaction():
-        categories = _tag_categories(repository, entries, assignments)
-        default = repository.categories.find_by_system_key("uncategorized")
-        for entry in selected_entries:
-            share_id = entry["share_id"]
-            if repository.has_entry(share_id):
-                skipped.append(share_id)
-                continue
-            ratings, conflicts = _ratings(entry, categories, default.id if default else None)
-            if conflicts:
-                raise ShareImportConflictError("同一条目存在指向同一分类且评分不同的同名标签，请重新选择分类")
-            entry_id = repository.create_entry(entry, now)
-            for (category_id, _), (name, rating) in ratings.items():
-                if category_id is None:
-                    if default is None:
-                        default = repository.categories.create(
-                            name="未分类标签", system_key="uncategorized", now=now,
-                        )
-                    category_id = default.id
-                repository.add_rating(entry_id, category_id, name, rating, now)
-            resources = matches.get(share_id)
-            if resources is None:
-                raise ShareImportConflictError("本地条目状态发生变化，请重新预览")
-            imported.append({
-                "share_id": share_id,
-                "entry_id": entry_id,
-                "resources": _write_resources(repository, entry_id, resources, now),
-            })
+    written_covers: list[Path] = []
+    cover_root = covers_dir
+    try:
+        with repository.transaction():
+            categories = _tag_categories(repository, entries, assignments)
+            default = repository.categories.find_by_system_key("uncategorized")
+            for entry in selected_entries:
+                share_id = entry["share_id"]
+                if repository.has_entry(share_id):
+                    skipped.append(share_id)
+                    continue
+                ratings, conflicts = _ratings(entry, categories, default.id if default else None)
+                if conflicts:
+                    raise ShareImportConflictError("同一条目存在指向同一分类且评分不同的同名标签，请重新选择分类")
+                cover_status, cover_path = package.cover_status(entry), None
+                if cover_status == "valid":
+                    archive_path = entry["cover"]["archive_path"]
+                    try:
+                        cover_root = cover_root if cover_root is not None else covers_directory()
+                        cover_path = str(_save_cover(
+                            cover_root, archive_path, package.covers[archive_path], written_covers,
+                        ))
+                        cover_status = "saved"
+                    except OSError:
+                        # 封面保存失败不影响其余元数据导入。
+                        cover_status = "save_failed"
+                entry_id = repository.create_entry(entry, now, cover_path)
+                for (category_id, _), (name, rating) in ratings.items():
+                    if category_id is None:
+                        if default is None:
+                            default = repository.categories.create(
+                                name="未分类标签", system_key="uncategorized", now=now,
+                            )
+                        category_id = default.id
+                    repository.add_rating(entry_id, category_id, name, rating, now)
+                resources = matches.get(share_id)
+                if resources is None:
+                    raise ShareImportConflictError("本地条目状态发生变化，请重新预览")
+                imported.append({
+                    "share_id": share_id,
+                    "entry_id": entry_id,
+                    "cover_status": cover_status,
+                    "resources": _write_resources(repository, entry_id, resources, now),
+                })
+    except BaseException:
+        # 数据库已回滚，删除本次新写入的封面，避免留下无人引用的文件。
+        _cleanup_covers(written_covers)
+        raise
     return {"imported": imported, "skipped_share_ids": skipped, "warnings": package.warnings}

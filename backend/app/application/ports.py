@@ -47,10 +47,17 @@ class EntryRepository(Protocol):
         updated_at: datetime,
         review: str | None = None,
         lifecycle_state: LifecycleState = LifecycleState.LIBRARY,
+        entry_types: list[EntryType] | None = None,
     ) -> EntryRead:
         ...
 
     def get(self, entry_id: int) -> EntryRead | None:
+        ...
+
+    def get_cover_path(self, entry_id: int) -> str | None:
+        ...
+
+    def count_by_cover_path(self, cover_path: str) -> int:
         ...
 
     def update(
@@ -215,6 +222,7 @@ class EntryQueryRepository(Protocol):
         sort: str,
         limit: int,
         offset: int,
+        match_all_types: bool = False,
     ) -> list[EntryQueryRow]:
         ...
 
@@ -227,6 +235,7 @@ class EntryQueryRepository(Protocol):
         match_all_tags: bool,
         rating_min: int | None,
         rating_max: int | None,
+        match_all_types: bool = False,
     ) -> int:
         ...
 

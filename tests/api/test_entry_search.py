@@ -123,6 +123,7 @@ def test_list_item_does_not_expose_local_path_or_share_id() -> None:
         "id",
         "title",
         "type",
+        "types",
         "description",
         "created_at",
         "updated_at",
@@ -153,6 +154,63 @@ def test_sort_and_pagination_are_reflected_in_response() -> None:
     assert body["total"] == 2
     assert body["page_size"] == 1
     assert len(body["items"]) == 1
+
+
+def test_multi_type_filter_supports_or_and_and_modes() -> None:
+    from uuid import uuid4
+
+    from app.db.models import EntryTypeModel
+
+    client, session = make_client()
+    seed(session)
+    now = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
+    combo = EntryModel(
+        share_id=str(uuid4()),
+        title="尼尔：机械纪元 典藏版",
+        type="game",
+        description="含游戏本体与原声带",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(combo)
+    session.flush()
+    session.add_all(
+        [
+            EntryTypeModel(entry_id=combo.id, type="game", position=0),
+            EntryTypeModel(entry_id=combo.id, type="audio", position=1),
+        ]
+    )
+    session.commit()
+
+    # 默认 OR：命中 game 或 audio（包含 seed 里的既有 game 条目与多体裁条目「尼尔」）
+    or_resp = client.get("/api/entries", params={"type": ["game", "audio"]})
+    assert or_resp.status_code == 200
+    or_body = or_resp.json()
+    assert or_body["total"] == 3
+    assert {"塞尔达传说", "尼尔：机械纪元 典藏版"} <= {
+        item["title"] for item in or_body["items"]
+    }
+
+    # AND 模式：只命中同时具备 game 与 audio 的条目
+    and_resp = client.get(
+        "/api/entries",
+        params={"type": ["game", "audio"], "type_mode": "and"},
+    )
+    assert and_resp.status_code == 200
+    and_body = and_resp.json()
+    assert and_body["total"] == 1
+    assert and_body["items"][0]["title"] == "尼尔：机械纪元 典藏版"
+    assert and_body["items"][0]["type"] == "game"
+    assert and_body["items"][0]["types"] == ["game", "audio"]
+
+    # AND 组合无匹配时返回空且 total=0
+    none_resp = client.get(
+        "/api/entries",
+        params={"type": ["game", "book"], "type_mode": "and"},
+    )
+    assert none_resp.status_code == 200
+    assert none_resp.json()["total"] == 0
+    assert none_resp.json()["items"] == []
 
 
 def test_rating_range_inverted_returns_stable_error() -> None:

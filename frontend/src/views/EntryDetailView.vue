@@ -199,6 +199,8 @@ async function changeRating(entryTag: EntryTag, value: number | null) {
     } else {
       entryTags.value.push(updated)
     }
+    // 标签/评分变化会影响筛选与星图的交集，通知上层刷新
+    emit('updated', props.entry)
   } catch (error) {
     errorMessage.value = describeApiError(error, '评分保存失败')
   }
@@ -216,6 +218,7 @@ async function addTag(tagId: number) {
     if (entryTags.value.length > 0 && !tagPickerOpen.value) {
       tagPickerOpen.value = true
     }
+    emit('updated', props.entry)
   } catch (error) {
     errorMessage.value = describeApiError(error, '添加标签失败')
   }
@@ -228,6 +231,7 @@ async function removeTag(entryTag: EntryTag) {
   try {
     await removeEntryTag(props.entry.id, entryTag.tag_id)
     entryTags.value = entryTags.value.filter((item) => item.tag_id !== entryTag.tag_id)
+    emit('updated', props.entry)
   } catch (error) {
     errorMessage.value = describeApiError(error, '移出标签失败')
   }

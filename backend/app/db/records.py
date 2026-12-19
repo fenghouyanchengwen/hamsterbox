@@ -80,3 +80,4 @@ class EntryQueryRow:
     created_at: datetime
     updated_at: datetime
     tag_ids: tuple[int, ...]
+    types: tuple[str, ...] = ()

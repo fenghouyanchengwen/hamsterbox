@@ -97,6 +97,7 @@ function toggleType(type: EntryType) {
       >
         {{ option.label }}
       </button>
+      <slot name="after-types" />
     </div>
 
     <div v-if="activeTags.length > 0" class="active-tags">
@@ -110,6 +111,7 @@ function toggleType(type: EntryType) {
         removable
         @remove="emit('remove-tag', tag.id)"
       />
+      <slot name="after-active-tags" />
     </div>
   </div>
 </template>

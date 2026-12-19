@@ -4,8 +4,12 @@ from typing import Any
 
 import pytest
 
+from app.adapters.cover_store import LocalCoverStore, MAX_COVER_BYTES
 from app.application.entry_service import EntryService
 from app.application.errors import (
+    EntryCoverInvalidError,
+    EntryCoverNotFoundError,
+    EntryCoverTooLargeError,
     InvalidEntryLifecycleError,
     NotFoundError,
     ResourceFileMissingError,
@@ -19,6 +23,10 @@ from app.domain.entry import (
     EntryUpdate,
     LifecycleState,
 )
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+WEBP_BYTES = b"RIFF\x10\x00\x00\x00WEBP" + b"\x00" * 8
 
 
 class InMemoryEntryRepository:
@@ -39,14 +47,17 @@ class InMemoryEntryRepository:
         updated_at: datetime,
         review: str | None = None,
         lifecycle_state: LifecycleState = LifecycleState.LIBRARY,
+        entry_types: list[EntryType] | None = None,
     ) -> EntryRead:
         entry_id = self.next_id
         self.cover_paths[entry_id] = cover_path
+        resolved_types = entry_types if entry_types else [entry_type]
         item = EntryRead(
             id=entry_id,
             share_id=share_id,
             title=title,
-            type=entry_type,
+            type=resolved_types[0],
+            types=resolved_types,
             description=description,
             review=review,
             lifecycle_state=lifecycle_state,
@@ -60,6 +71,12 @@ class InMemoryEntryRepository:
 
     def get(self, entry_id: int) -> EntryRead | None:
         return self.items.get(entry_id)
+
+    def get_cover_path(self, entry_id: int) -> str | None:
+        return self.cover_paths.get(entry_id)
+
+    def count_by_cover_path(self, cover_path: str) -> int:
+        return sum(1 for value in self.cover_paths.values() if value == cover_path)
 
     def update(
         self,
@@ -133,7 +150,8 @@ def test_update_entry_and_clear_review() -> None:
 
 def test_cover_path_validation_and_redaction(tmp_path: Path) -> None:
     repository = InMemoryEntryRepository()
-    service = EntryService(repository)
+    covers_dir = tmp_path / "managed_covers"
+    service = EntryService(repository, cover_store=LocalCoverStore(covers_dir))
 
     with pytest.raises(ResourcePathNotAbsoluteError):
         service.create_entry(
@@ -156,14 +174,77 @@ def test_cover_path_validation_and_redaction(tmp_path: Path) -> None:
             EntryCreate(title="目录封面", type=EntryType.IMAGE, cover_path=str(folder))
         )
 
+    invalid_cover = tmp_path / "fake.png"
+    invalid_cover.write_bytes(b"not-a-real-image")
+    with pytest.raises(EntryCoverInvalidError):
+        service.create_entry(
+            EntryCreate(title="非法封面", type=EntryType.IMAGE, cover_path=str(invalid_cover))
+        )
+
     cover = tmp_path / "poster.png"
-    cover.write_bytes(b"png-bytes")
+    cover.write_bytes(PNG_BYTES)
     created = service.create_entry(
         EntryCreate(title="合法封面", type=EntryType.IMAGE, cover_path=str(cover))
     )
     assert created.has_cover is True
     assert str(cover) not in created.model_dump_json()
-    assert repository.cover_paths[created.id] == str(cover.resolve())
+
+    managed_path = Path(repository.cover_paths[created.id] or "")
+    assert managed_path.parent == covers_dir.resolve()
+    assert managed_path.is_file()
+    assert managed_path != cover.resolve()
+
+    # 原图删除后，软件内托管封面仍可正常读取。
+    cover.unlink()
+    stored = service.get_entry_cover(created.id)
+    assert stored.content == PNG_BYTES
+    assert stored.media_type == "image/png"
+
+
+def test_managed_cover_deduplication_cleanup_and_external_protection(tmp_path: Path) -> None:
+    repository = InMemoryEntryRepository()
+    covers_dir = tmp_path / "managed_covers"
+    service = EntryService(repository, cover_store=LocalCoverStore(covers_dir))
+
+    entry_a = service.create_entry(EntryCreate(title="条目A", type=EntryType.GAME))
+    entry_b = service.create_entry(EntryCreate(title="条目B", type=EntryType.GAME))
+
+    # 同一张图片只存一份托管文件（按 SHA-256 去重）。
+    service.set_entry_cover(entry_a.id, JPEG_BYTES)
+    service.set_entry_cover(entry_b.id, JPEG_BYTES)
+    path_a = repository.cover_paths[entry_a.id]
+    path_b = repository.cover_paths[entry_b.id]
+    assert path_a is not None and path_a == path_b
+    managed_jpeg = Path(path_a)
+    assert managed_jpeg.is_file()
+
+    # 删除条目 A 时条目 B 仍在引用，托管文件必须保留。
+    service.remove_entry(entry_a.id)
+    assert managed_jpeg.is_file()
+
+    # 条目 B 更换为 WebP 后，旧 JPEG 无引用自动清理。
+    service.set_entry_cover(entry_b.id, WEBP_BYTES)
+    assert not managed_jpeg.exists()
+    managed_webp = Path(repository.cover_paths[entry_b.id] or "")
+    assert managed_webp.is_file()
+
+    # 清空封面后 WebP 自动清理，再次读取报 ENTRY_COVER_NOT_FOUND。
+    service.delete_entry_cover(entry_b.id)
+    assert not managed_webp.exists()
+    with pytest.raises(EntryCoverNotFoundError):
+        service.get_entry_cover(entry_b.id)
+
+    # 大小超过 5 MiB 拒绝落盘。
+    with pytest.raises(EntryCoverTooLargeError):
+        service.set_entry_cover(entry_b.id, PNG_BYTES + b"\x00" * MAX_COVER_BYTES)
+
+    # 历史遗留在托管目录外的外部路径，删除条目时绝不删除原文件。
+    external_file = tmp_path / "legacy_external.png"
+    external_file.write_bytes(PNG_BYTES)
+    legacy_entry = service.create_entry(EntryCreate(title="历史条目", type=EntryType.BOOK))
+    repository.cover_paths[legacy_entry.id] = str(external_file)
+    service.remove_entry(legacy_entry.id)
+    assert external_file.is_file()
 
 
 def test_temporary_entry_lifecycle_protects_library_entries() -> None:

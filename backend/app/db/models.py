@@ -1,6 +1,6 @@
 """SQLAlchemy 数据模型。
 
-模型反映当前迁移链的 head（0002_tag_category_review）。表结构的历史版本由
+模型反映当前迁移链的 head（0003_entry_multi_types）。表结构的历史版本由
 `backend/migrations/versions/` 中的迁移脚本保存，不在此重复。
 """
 
@@ -48,6 +48,30 @@ class EntryModel(Base):
     cover_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class EntryTypeModel(Base):
+    """条目多体裁关系表。position=0 与 entries.type 保持一致，兼容旧单一体裁口径。"""
+
+    __tablename__ = "entry_types"
+    __table_args__ = (
+        CheckConstraint(
+            "type IN ('game','book','video','audio','image','model','other')",
+            name="ck_entry_types_type",
+        ),
+    )
+
+    entry_id: Mapped[int] = mapped_column(
+        ForeignKey("entries.id", ondelete="CASCADE", name="fk_entry_types_entry_id"),
+        primary_key=True,
+    )
+    type: Mapped[str] = mapped_column(String(20), primary_key=True, index=True)
+    position: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
 
 
 class ResourceModel(Base):

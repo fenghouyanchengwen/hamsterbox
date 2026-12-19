@@ -161,6 +161,10 @@ async function runImport(): Promise<void> {
           <span class="badge" :class="item.status === 'new' ? 'ok' : 'warn'">
             {{ item.status === 'new' ? '新增' : '已存在，将跳过' }}
           </span>
+          <span v-if="item.status === 'new' && item.cover_status === 'valid'" class="faint">含封面</span>
+          <span v-else-if="item.status === 'new' && item.cover_status === 'invalid'" class="badge warn">
+            封面损坏，将不带封面导入
+          </span>
           <label
             v-for="resource in pendingChoices(index)"
             :key="resource.share_id"
@@ -201,6 +205,7 @@ async function runImport(): Promise<void> {
         <li v-for="item in result.imported" :key="item.share_id" class="entry">
           <span class="entry-name">{{ item.title ?? item.share_id.slice(0, 8) }}</span>
           <span class="badge ok">已导入</span>
+          <span v-if="item.cover_status === 'save_failed'" class="badge warn">封面保存失败</span>
         </li>
       </ul>
       <p v-if="result.warnings.length > 0" class="banner warn">

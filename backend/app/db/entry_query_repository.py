@@ -8,7 +8,7 @@ from __future__ import annotations
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import EntryModel, EntryTagModel
+from app.db.models import EntryModel, EntryTagModel, EntryTypeModel
 from app.db.records import EntryQueryRow
 
 SORTS = ("updated_desc", "created_desc", "title_asc", "rating_desc")
@@ -37,6 +37,7 @@ class SqliteEntryQueryRepository:
         sort: str,
         limit: int,
         offset: int,
+        match_all_types: bool = False,
     ) -> list[EntryQueryRow]:
         if sort not in SORTS:
             raise ValueError(f"不支持的排序字段: {sort}")
@@ -47,6 +48,7 @@ class SqliteEntryQueryRepository:
                 *self._conditions(
                     keyword=keyword,
                     types=types,
+                    match_all_types=match_all_types,
                     tag_ids=tag_ids,
                     match_all_tags=match_all_tags,
                     rating_min=rating_min,
@@ -59,7 +61,7 @@ class SqliteEntryQueryRepository:
         )
 
         entries = list(self.session.scalars(statement))
-        return self._with_tags(entries)
+        return self._with_relations(entries)
 
     def count(
         self,
@@ -70,11 +72,13 @@ class SqliteEntryQueryRepository:
         match_all_tags: bool,
         rating_min: int | None,
         rating_max: int | None,
+        match_all_types: bool = False,
     ) -> int:
         statement = select(func.count()).select_from(EntryModel).where(
             *self._conditions(
                 keyword=keyword,
                 types=types,
+                match_all_types=match_all_types,
                 tag_ids=tag_ids,
                 match_all_tags=match_all_tags,
                 rating_min=rating_min,
@@ -88,6 +92,7 @@ class SqliteEntryQueryRepository:
         *,
         keyword: str | None,
         types: tuple[str, ...],
+        match_all_types: bool,
         tag_ids: tuple[int, ...],
         match_all_tags: bool,
         rating_min: int | None,
@@ -105,7 +110,20 @@ class SqliteEntryQueryRepository:
             )
 
         if types:
-            conditions.append(EntryModel.type.in_(types))
+            unique_types = tuple(dict.fromkeys(types))
+            if match_all_types:
+                for entry_type in unique_types:
+                    conditions.append(self._type_exists(entry_type))
+            else:
+                conditions.append(
+                    or_(
+                        EntryModel.type.in_(unique_types),
+                        select(EntryTypeModel.entry_id)
+                        .where(EntryTypeModel.entry_id == EntryModel.id)
+                        .where(EntryTypeModel.type.in_(unique_types))
+                        .exists(),
+                    )
+                )
 
         if tag_ids:
             if match_all_tags:
@@ -133,6 +151,16 @@ class SqliteEntryQueryRepository:
             )
 
         return conditions
+
+    @staticmethod
+    def _type_exists(entry_type: str):
+        return or_(
+            EntryModel.type == entry_type,
+            select(EntryTypeModel.entry_id)
+            .where(EntryTypeModel.entry_id == EntryModel.id)
+            .where(EntryTypeModel.type == entry_type)
+            .exists(),
+        )
 
     @staticmethod
     def _tag_exists(tag_id: int):
@@ -166,31 +194,54 @@ class SqliteEntryQueryRepository:
 
         return [EntryModel.updated_at.desc(), EntryModel.id.desc()]
 
-    def _with_tags(self, entries: list[EntryModel]) -> list[EntryQueryRow]:
+    def _with_relations(self, entries: list[EntryModel]) -> list[EntryQueryRow]:
         if not entries:
             return []
 
-        rows = self.session.execute(
+        entry_ids = [entry.id for entry in entries]
+        tag_rows = self.session.execute(
             select(EntryTagModel.entry_id, EntryTagModel.tag_id)
-            .where(EntryTagModel.entry_id.in_([entry.id for entry in entries]))
+            .where(EntryTagModel.entry_id.in_(entry_ids))
             .order_by(EntryTagModel.entry_id, EntryTagModel.tag_id)
         ).all()
 
-        grouped: dict[int, list[int]] = {}
-        for entry_id, tag_id in rows:
-            grouped.setdefault(entry_id, []).append(tag_id)
+        grouped_tags: dict[int, list[int]] = {}
+        for entry_id, tag_id in tag_rows:
+            grouped_tags.setdefault(entry_id, []).append(tag_id)
 
-        return [
-            EntryQueryRow(
-                id=entry.id,
-                share_id=entry.share_id,
-                title=entry.title,
-                type=entry.type,
-                description=entry.description,
-                cover_path=entry.cover_path,
-                created_at=entry.created_at,
-                updated_at=entry.updated_at,
-                tag_ids=tuple(grouped.get(entry.id, ())),
+        type_rows = self.session.execute(
+            select(EntryTypeModel.entry_id, EntryTypeModel.type)
+            .where(EntryTypeModel.entry_id.in_(entry_ids))
+            .order_by(EntryTypeModel.entry_id, EntryTypeModel.position, EntryTypeModel.type)
+        ).all()
+
+        grouped_types: dict[int, list[str]] = {}
+        for entry_id, entry_type in type_rows:
+            grouped_types.setdefault(entry_id, []).append(entry_type)
+
+        result: list[EntryQueryRow] = []
+        for entry in entries:
+            entry_types = grouped_types.get(entry.id)
+            if not entry_types:
+                resolved_types = (entry.type,)
+            else:
+                resolved_types = (
+                    tuple(entry_types)
+                    if entry.type in entry_types
+                    else (entry.type, *entry_types)
+                )
+            result.append(
+                EntryQueryRow(
+                    id=entry.id,
+                    share_id=entry.share_id,
+                    title=entry.title,
+                    type=entry.type,
+                    description=entry.description,
+                    cover_path=entry.cover_path,
+                    created_at=entry.created_at,
+                    updated_at=entry.updated_at,
+                    tag_ids=tuple(grouped_tags.get(entry.id, ())),
+                    types=resolved_types,
+                )
             )
-            for entry in entries
-        ]
+        return result

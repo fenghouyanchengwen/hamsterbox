@@ -35,6 +35,11 @@ LEGACY_ALPHA_COLUMNS = {
     "app_settings": "key value updated_at",
 }
 
+CURRENT_FALLBACK_COLUMNS = {
+    **LEGACY_ALPHA_COLUMNS,
+    "entry_types": "entry_id type position",
+}
+
 
 def database_path() -> Path:
     """解析数据库文件路径，必要时创建父目录。"""
@@ -43,6 +48,13 @@ def database_path() -> Path:
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def covers_directory() -> Path:
+    """软件托管封面保存目录：`HAMSTERBOX_COVERS_DIR` > 数据库同级 `covers`。"""
+    override = os.environ.get("HAMSTERBOX_COVERS_DIR")
+    path = Path(override).expanduser() if override else database_path().parent / "covers"
+    return path.resolve()
 
 
 def database_url() -> str:
@@ -135,17 +147,31 @@ def _adopt_unversioned_alpha_database(config) -> None:
         tables = set(schema.get_table_names())
         if "alembic_version" in tables:
             return
-        if tables != set(LEGACY_ALPHA_COLUMNS) or any(
-            {column["name"] for column in schema.get_columns(table)} != set(columns.split())
-            for table, columns in LEGACY_ALPHA_COLUMNS.items()
-        ):
+        def _matches(expected: dict[str, str]) -> bool:
+            return tables == set(expected) and all(
+                {column["name"] for column in schema.get_columns(table)} == set(columns.split())
+                for table, columns in expected.items()
+            )
+
+        if _matches(CURRENT_FALLBACK_COLUMNS):
+            target_revision = "0003_entry_multi_types"
+        elif _matches(LEGACY_ALPHA_COLUMNS):
+            target_revision = "0002_tag_category_review"
+        else:
             raise RuntimeError("未识别的无版本资料库结构，未执行迁移")
         if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
             raise RuntimeError("旧版资料库外键检查失败，未执行迁移")
 
         _ensure_legacy_system_category(connection)
+        if target_revision == "0003_entry_multi_types":
+            connection.execute(
+                text(
+                    "INSERT OR IGNORE INTO entry_types (entry_id, type, position) "
+                    "SELECT id, type, 0 FROM entries"
+                )
+            )
         MigrationContext.configure(connection).stamp(
-            ScriptDirectory.from_config(config), "0002_tag_category_review"
+            ScriptDirectory.from_config(config), target_revision
         )
 
 

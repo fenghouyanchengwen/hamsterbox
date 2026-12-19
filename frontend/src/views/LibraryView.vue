@@ -9,7 +9,7 @@ import {
   listEntries,
   recordSearchHistory,
 } from '../api/client'
-import { appearance, setEntryLayout } from '../appearance'
+import { appearance, setEntryLayout, type EntryLayout } from '../appearance'
 import { USE_MOCK } from '../config'
 import { ENTRY_TYPE_OPTIONS } from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
@@ -21,6 +21,8 @@ import LoadingSkeleton from '../components/LoadingSkeleton.vue'
 import ShareExportDialog from '../components/ShareExportDialog.vue'
 import ShareImportDialog from '../components/ShareImportDialog.vue'
 import BatchTagDialog from '../components/BatchTagDialog.vue'
+import StarMesh from '../components/StarMesh.vue'
+import EntryDetailView from './EntryDetailView.vue'
 import type { Entry, EntryType, SortKey, TagCategory, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 
@@ -39,6 +41,8 @@ const props = defineProps<{
   selectedId: number | null
   /** 父组件把它加一，本组件就重新拉一次列表（移出库后刷新用） */
   refreshToken: number
+  /** 是否处于「立体星图」视图；由 App 持有，决定是否隐藏普通详情栏 */
+  starMode: boolean
 }>()
 
 const emit = defineEmits<{
@@ -46,6 +50,12 @@ const emit = defineEmits<{
   (e: 'remove-tag', tagId: number): void
   /** 导入可能新增标签，通知上层刷新分类与标签 */
   (e: 'changed'): void
+  /** 主界面切换列表 / 立体星图 */
+  (e: 'star-mode-change', value: boolean): void
+  /** 星图浮层里的详情写入后，通知上层刷新列表与星图 */
+  (e: 'entry-updated', entry: Entry): void
+  /** 星图浮层里把条目移出库后，通知上层清理选中态 */
+  (e: 'entry-removed'): void
 }>()
 
 const keyword = ref('')
@@ -58,9 +68,69 @@ const entries = ref<Entry[]>([])
 const total = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
+/** 星图展开后通过「查看详情」打开的浮层条目；不参与主布局的详情栏 */
+const starDetailEntry = ref<Entry | null>(null)
 
 /** 列表 / 图标视图，来自设置页的外观选项 */
 const layout = computed(() => appearance.value.entryLayout)
+
+function setStarMode(enabled: boolean): void {
+  if (enabled) {
+    // 星图不参与批量选择，进入时清掉批量态，避免列表与星图状态混淆
+    batchMode.value = false
+    batchSelected.value = []
+    batchSummary.value = ''
+    confirmBatchRemove.value = false
+  }
+  emit('star-mode-change', enabled)
+}
+
+function openStarDetail(entry: Entry): void {
+  starDetailEntry.value = entry
+}
+
+function closeStarDetail(): void {
+  starDetailEntry.value = null
+}
+
+function handleStarDetailUpdated(entry: Entry): void {
+  if (starDetailEntry.value?.id === entry.id) {
+    starDetailEntry.value = entry
+  }
+  emit('entry-updated', entry)
+}
+
+function handleStarDetailRemoved(): void {
+  starDetailEntry.value = null
+  emit('entry-removed')
+}
+
+watch(
+  () => props.starMode,
+  (active) => {
+    if (!active) {
+      starDetailEntry.value = null
+    }
+  },
+)
+
+/** 列表 / 图标布局切换：主界面入口与设置页共用 appearance.entryLayout */
+function chooseLayout(value: EntryLayout): void {
+  if (props.starMode) {
+    setStarMode(false)
+  }
+  setEntryLayout(value)
+}
+
+// 星图选项只在勾选标签或体裁后出现；两类筛选都清空时自动退回普通列表
+watch(
+  () => props.selectedTagIds.length + selectedTypes.value.length,
+  (count) => {
+    if (count === 0 && props.starMode) {
+      setStarMode(false)
+    }
+  },
+)
 
 const showExport = ref(false)
 const showImport = ref(false)
@@ -286,35 +356,50 @@ async function submitForm() {
   <div class="library">
     <header class="header">
       <div class="heading">
-        <h2 class="heading-title">{{ appliedKeyword ? `搜索“${appliedKeyword}”` : '全部条目' }}</h2>
+        <h2 class="heading-title">
+          {{ starMode ? '立体星图' : appliedKeyword ? `搜索“${appliedKeyword}”` : '全部条目' }}
+        </h2>
         <p class="faint">
-          <span v-if="loading">加载中…</span>
-          <span v-else>共 {{ total }} 个条目</span>
-          <span v-if="USE_MOCK" class="mock-badge">演示数据</span>
+          <template v-if="starMode">
+            <span>点击原点/条目探索星图 · 拖动旋转 · 详情浮层查看</span>
+          </template>
+          <template v-else>
+            <span v-if="loading">加载中…</span>
+            <span v-else>共 {{ total }} 个条目</span>
+            <span v-if="USE_MOCK" class="mock-badge">演示数据</span>
+          </template>
         </p>
       </div>
       <div class="header-actions">
-        <div class="view-switch" role="group" aria-label="条目视图">
+        <div class="view-switch" role="group" aria-label="条目视图布局">
           <button
             class="view-btn"
-            :class="{ active: layout === 'list' }"
+            :class="{ active: !starMode && layout === 'list' }"
             type="button"
-            title="列表视图：一行显示标题、类型与简介"
-            @click="setEntryLayout('list')"
+            title="列表视图"
+            :aria-pressed="!starMode && layout === 'list'"
+            @click="chooseLayout('list')"
           >
             列表
           </button>
           <button
             class="view-btn"
-            :class="{ active: layout === 'grid' }"
+            :class="{ active: !starMode && layout === 'grid' }"
             type="button"
-            title="图标视图：按封面网格排布"
-            @click="setEntryLayout('grid')"
+            title="图标视图（封面网格）"
+            :aria-pressed="!starMode && layout === 'grid'"
+            @click="chooseLayout('grid')"
           >
             图标
           </button>
         </div>
-        <button class="btn" :class="{ 'btn-primary': batchMode }" type="button" @click="toggleBatchMode">
+        <button
+          v-if="!starMode"
+          class="btn"
+          :class="{ 'btn-primary': batchMode }"
+          type="button"
+          @click="toggleBatchMode"
+        >
           {{ batchMode ? '退出批量' : '批量' }}
         </button>
         <button class="btn" type="button" @click="showExport = true">导出</button>
@@ -337,7 +422,34 @@ async function submitForm() {
       @pick-history="pickHistory"
       @clear-history="clearHistory"
       @remove-tag="emit('remove-tag', $event)"
-    />
+    >
+      <template #after-types>
+        <button
+          v-if="activeTags.length === 0 && selectedTypes.length > 0"
+          class="star-toggle"
+          :class="{ active: starMode }"
+          type="button"
+          :title="starMode ? '返回普通列表' : '用当前体裁筛选结果生成立体星图'"
+          @click="setStarMode(!starMode)"
+        >
+          <span aria-hidden="true">{{ starMode ? '←' : '✦' }}</span>
+          {{ starMode ? '返回列表' : '星图' }}
+        </button>
+      </template>
+      <template #after-active-tags>
+        <button
+          v-if="activeTags.length > 0"
+          class="star-toggle"
+          :class="{ active: starMode }"
+          type="button"
+          :title="starMode ? '返回普通列表' : '用当前标签筛选结果生成立体星图'"
+          @click="setStarMode(!starMode)"
+        >
+          <span aria-hidden="true">{{ starMode ? '←' : '✦' }}</span>
+          {{ starMode ? '返回列表' : '星图' }}
+        </button>
+      </template>
+    </FilterBar>
 
     <form v-if="showForm" class="create-form" @submit.prevent="submitForm">
       <input v-model="formTitle" class="field" placeholder="标题，例如 三体（全集）" />
@@ -356,55 +468,85 @@ async function submitForm() {
       </div>
     </form>
 
-    <div class="body">
-      <!-- 状态一：加载中 -->
-      <LoadingSkeleton v-if="loading && entries.length === 0" :rows="4" />
+    <div class="body" :class="{ 'star-body': starMode }">
+      <template v-if="starMode">
+        <StarMesh
+          :selected-tags="activeTags"
+          :tag-refs="tagRefs"
+          :keyword="appliedKeyword"
+          :types="selectedTypes"
+          :rating-min="ratingMin"
+          :refresh-token="refreshToken"
+          @show-detail="openStarDetail"
+        />
+        <div
+          v-if="starDetailEntry"
+          class="star-detail-layer"
+          @click.self="closeStarDetail"
+        >
+          <div class="star-detail-drawer">
+            <EntryDetailView
+              :entry="starDetailEntry"
+              :categories="categories"
+              :tag-refs="tagRefs"
+              @close="closeStarDetail"
+              @updated="handleStarDetailUpdated"
+              @removed="handleStarDetailRemoved"
+            />
+          </div>
+        </div>
+      </template>
 
-      <!-- 状态二：出错 -->
-      <ErrorBanner v-else-if="errorMessage" :message="errorMessage" @retry="load" />
+      <template v-else>
+        <!-- 状态一：加载中 -->
+        <LoadingSkeleton v-if="loading && entries.length === 0" :rows="4" />
 
-      <!-- 状态三：空 -->
-      <EmptyState
-        v-else-if="entries.length === 0"
-        :title="isFiltered ? '没有匹配的条目' : '还没有条目'"
-        :description="
-          isFiltered
-            ? '当前筛选条件下没有找到条目，换个关键词或清掉标签筛选试试。'
-            : '点击「新建条目」，把硬盘上的一个作品记录下来。'
-        "
-        :action-text="isFiltered ? undefined : '新建条目'"
-        @action="openForm"
-      />
+        <!-- 状态二：出错 -->
+        <ErrorBanner v-else-if="errorMessage" :message="errorMessage" @retry="load" />
 
-      <!-- 状态四：有数据。按设置里的条目视图切换列表 / 图标 -->
-      <div v-else class="list" :class="layout">
-        <template v-if="layout === 'grid'">
-          <EntryTile
-            v-for="entry in entries"
-            :key="entry.id"
-            :entry="entry"
-            :selected="entry.id === props.selectedId"
-            :selectable="batchMode"
-            :checked="batchSelected.includes(entry.id)"
-            @select="handleEntryClick"
-          />
-        </template>
-        <template v-else>
-          <EntryCard
-            v-for="entry in entries"
-            :key="entry.id"
-            :entry="entry"
-            :selected="entry.id === props.selectedId"
-            :selectable="batchMode"
-            :checked="batchSelected.includes(entry.id)"
-            @select="handleEntryClick"
-          />
-        </template>
-      </div>
+        <!-- 状态三：空 -->
+        <EmptyState
+          v-else-if="entries.length === 0"
+          :title="isFiltered ? '没有匹配的条目' : '还没有条目'"
+          :description="
+            isFiltered
+              ? '当前筛选条件下没有找到条目，换个关键词或清掉标签筛选试试。'
+              : '点击「新建条目」，把硬盘上的一个作品记录下来。'
+          "
+          :action-text="isFiltered ? undefined : '新建条目'"
+          @action="openForm"
+        />
+
+        <!-- 状态四：有数据。按设置里的条目视图切换列表 / 图标 -->
+        <div v-else class="list" :class="layout">
+          <template v-if="layout === 'grid'">
+            <EntryTile
+              v-for="entry in entries"
+              :key="entry.id"
+              :entry="entry"
+              :selected="entry.id === props.selectedId"
+              :selectable="batchMode"
+              :checked="batchSelected.includes(entry.id)"
+              @select="handleEntryClick"
+            />
+          </template>
+          <template v-else>
+            <EntryCard
+              v-for="entry in entries"
+              :key="entry.id"
+              :entry="entry"
+              :selected="entry.id === props.selectedId"
+              :selectable="batchMode"
+              :checked="batchSelected.includes(entry.id)"
+              @select="handleEntryClick"
+            />
+          </template>
+        </div>
+      </template>
     </div>
 
     <!-- 批量操作条 -->
-    <div v-if="batchMode" class="batch-bar">
+    <div v-if="batchMode && !starMode" class="batch-bar">
       <span class="faint">已选 {{ batchSelected.length }} / {{ entries.length }}</span>
       <button class="link" type="button" @click="toggleSelectAll">
         {{ allBatchSelected ? '全不选' : '全选' }}
@@ -519,8 +661,32 @@ async function submitForm() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* 始终预留滚动条宽度：内容满屏时不抖动；未满一屏时轨道不可见（auto 不生成滑块） */
-  scrollbar-gutter: stable;
+}
+
+/* 星图视图自己管理滚轮缩放，不滚动列表 */
+.body.star-body {
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.star-detail-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+}
+
+.star-detail-drawer {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  bottom: 58px;
+  width: 440px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 22px 60px rgb(0 0 0 / 40%);
 }
 
 .list {
@@ -540,41 +706,72 @@ async function submitForm() {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   flex: none;
 }
 
-/* 视图切换：与设置页分段控件同款，但更紧凑，放在列表头部随手可用 */
+/* 主界面列表 / 图标布局切换（与设置页共用 appearance.entryLayout） */
 .view-switch {
   display: inline-flex;
+  padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--panel);
+  background: var(--panel-alt);
 }
 
 .view-btn {
-  padding: 4px 10px;
-  border: none;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
   background: transparent;
   color: var(--text-dim);
+  font-family: inherit;
   font-size: 12px;
-  line-height: 1.6;
-}
-
-.view-btn + .view-btn {
-  border-left: 1px solid var(--border);
+  cursor: pointer;
+  transition:
+    background 0.16s,
+    color 0.16s;
 }
 
 .view-btn:hover {
-  background: var(--panel-alt);
+  color: var(--text);
 }
 
 .view-btn.active {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+/* 星图入口：放在已选标签那一行的最右侧，仅在有标签筛选时出现 */
+.star-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px 11px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.16s,
+    color 0.16s,
+    filter 0.16s;
+}
+
+.star-toggle:hover {
+  filter: brightness(1.02);
+}
+
+.star-toggle.active {
+  background: var(--accent);
+  color: #fff;
 }
 
 /* ---- 批量操作条 ---- */

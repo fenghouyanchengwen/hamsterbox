@@ -1,16 +1,13 @@
 from datetime import datetime, timezone
-from pathlib import Path
 from uuid import uuid4
 
+from app.adapters.cover_store import LocalCoverStore, StoredCover
 from app.application.errors import (
+    EntryCoverNotFoundError,
     EntryNotFoundError,
     EntryReviewTooLongError,
     InvalidEntryLifecycleError,
-    ResourceAccessDeniedError,
-    ResourceFileMissingError,
-    ResourceNotFileError,
     ResourceNotFoundError,
-    ResourcePathNotAbsoluteError,
 )
 from app.application.ports import EntryRepository, ResourceRepository
 from app.domain.entry import (
@@ -30,9 +27,11 @@ class EntryService:
         self,
         repository: EntryRepository,
         resource_repository: ResourceRepository | None = None,
+        cover_store: LocalCoverStore | None = None,
     ) -> None:
         self.repository = repository
         self.resource_repository = resource_repository
+        self.cover_store = cover_store or LocalCoverStore()
 
     def create_entry(self, payload: EntryCreate) -> EntryRead:
         return self._create_with_state(payload, LifecycleState.LIBRARY)
@@ -125,11 +124,13 @@ class EntryService:
                 f"条目 {entry_id} 是正式库条目，不能作为临时条目清理",
                 details={"entry_id": entry_id, "lifecycle_state": entry.lifecycle_state.value},
             )
+        old_cover_path = self.repository.get_cover_path(entry_id)
         if not self.repository.delete(entry_id):
             raise EntryNotFoundError(
                 f"条目 {entry_id} 不存在",
                 details={"entry_id": entry_id},
             )
+        self._cleanup_orphan_cover(old_cover_path)
 
     def get_entry(self, entry_id: int) -> EntryRead | EntryDetail:
         entry = self._require_entry(entry_id)
@@ -150,22 +151,108 @@ class EntryService:
         values = payload.model_dump(exclude_unset=True)
         if "review" in values:
             self._validate_review(values["review"])
-        if "cover_path" in values:
-            values["cover_path"] = self._validate_cover_path(values["cover_path"])
+        if "types" in values and values["types"]:
+            values["type"] = values["types"][0]
+        elif "type" in values and values["type"] is not None:
+            values["types"] = [values["type"]]
+
+        old_cover_path: str | None = None
+        new_cover_path: str | None = None
+        cover_changed = "cover_path" in values
+        if cover_changed:
+            old_cover_path = self.repository.get_cover_path(entry_id)
+            new_cover_path = self._import_cover_path(values["cover_path"])
+            values["cover_path"] = new_cover_path
+
         values["updated_at"] = datetime.now(timezone.utc)
 
-        updated = self.repository.update(entry_id, values)
+        try:
+            updated = self.repository.update(entry_id, values)
+        except Exception:
+            if cover_changed and new_cover_path and new_cover_path != old_cover_path:
+                self._cleanup_orphan_cover(new_cover_path)
+            raise
 
         if updated is None:
+            if cover_changed and new_cover_path and new_cover_path != old_cover_path:
+                self._cleanup_orphan_cover(new_cover_path)
             raise EntryNotFoundError(
                 f"条目 {entry_id} 不存在",
                 details={"entry_id": entry_id},
             )
 
+        if cover_changed and old_cover_path and old_cover_path != new_cover_path:
+            self._cleanup_orphan_cover(old_cover_path)
+
         return updated
+
+    def set_entry_cover(self, entry_id: int, content: bytes) -> EntryRead:
+        """直接上传封面图片字节并托管存储，自动清理无引用的旧托管封面。"""
+        self._require_entry(entry_id)
+        old_cover_path = self.repository.get_cover_path(entry_id)
+        new_cover_path = str(self.cover_store.store_bytes(content))
+
+        try:
+            updated = self.repository.update(
+                entry_id,
+                {
+                    "cover_path": new_cover_path,
+                    "updated_at": datetime.now(timezone.utc),
+                },
+            )
+        except Exception:
+            if new_cover_path != old_cover_path:
+                self._cleanup_orphan_cover(new_cover_path)
+            raise
+
+        if updated is None:
+            if new_cover_path != old_cover_path:
+                self._cleanup_orphan_cover(new_cover_path)
+            raise EntryNotFoundError(
+                f"条目 {entry_id} 不存在",
+                details={"entry_id": entry_id},
+            )
+
+        if old_cover_path and old_cover_path != new_cover_path:
+            self._cleanup_orphan_cover(old_cover_path)
+
+        return updated
+
+    def get_entry_cover(self, entry_id: int) -> StoredCover:
+        """读取条目托管封面的二进制内容与媒体类型。"""
+        self._require_entry(entry_id)
+        cover_path = self.repository.get_cover_path(entry_id)
+        if not cover_path:
+            raise EntryCoverNotFoundError(
+                f"条目 {entry_id} 未设置封面",
+                details={"entry_id": entry_id},
+            )
+        return self.cover_store.read(cover_path)
+
+    def delete_entry_cover(self, entry_id: int) -> None:
+        """移除条目封面并在无其他引用时清理托管文件。"""
+        self._require_entry(entry_id)
+        old_cover_path = self.repository.get_cover_path(entry_id)
+        if not old_cover_path:
+            return
+
+        updated = self.repository.update(
+            entry_id,
+            {
+                "cover_path": None,
+                "updated_at": datetime.now(timezone.utc),
+            },
+        )
+        if updated is None:
+            raise EntryNotFoundError(
+                f"条目 {entry_id} 不存在",
+                details={"entry_id": entry_id},
+            )
+        self._cleanup_orphan_cover(old_cover_path)
 
     def remove_entry(self, entry_id: int) -> None:
         self._require_entry(entry_id)
+        old_cover_path = self.repository.get_cover_path(entry_id)
 
         deleted = self.repository.delete(entry_id)
 
@@ -174,6 +261,7 @@ class EntryService:
                 f"条目 {entry_id} 不存在",
                 details={"entry_id": entry_id},
             )
+        self._cleanup_orphan_cover(old_cover_path)
 
     def _create_with_state(
         self,
@@ -181,20 +269,27 @@ class EntryService:
         lifecycle_state: LifecycleState,
     ) -> EntryRead:
         self._validate_review(payload.review)
-        cover_path = self._validate_cover_path(payload.cover_path)
+        cover_path = self._import_cover_path(payload.cover_path)
         now = datetime.now(timezone.utc)
 
-        return self.repository.create(
-            share_id=str(uuid4()),
-            title=payload.title,
-            entry_type=payload.type,
-            description=payload.description,
-            cover_path=cover_path,
-            review=payload.review,
-            lifecycle_state=lifecycle_state,
-            created_at=now,
-            updated_at=now,
-        )
+        try:
+            assert payload.type is not None
+            return self.repository.create(
+                share_id=str(uuid4()),
+                title=payload.title,
+                entry_type=payload.type,
+                entry_types=payload.types,
+                description=payload.description,
+                cover_path=cover_path,
+                review=payload.review,
+                lifecycle_state=lifecycle_state,
+                created_at=now,
+                updated_at=now,
+            )
+        except Exception:
+            if cover_path:
+                self._cleanup_orphan_cover(cover_path)
+            raise
 
     def _require_entry(self, entry_id: int) -> EntryRead:
         entry = self.repository.get(entry_id)
@@ -213,29 +308,16 @@ class EntryService:
                 details={"field": "review", "max_length": MAX_REVIEW_LENGTH},
             )
 
-    @staticmethod
-    def _validate_cover_path(raw_path: str | None) -> str | None:
+    def _import_cover_path(self, raw_path: str | None) -> str | None:
         if raw_path is None:
             return None
         cleaned = raw_path.strip()
         if not cleaned:
             return None
+        return str(self.cover_store.store_from_path(cleaned))
 
-        path = Path(cleaned)
-        if not path.is_absolute():
-            raise ResourcePathNotAbsoluteError("封面路径必须是绝对路径")
-
-        try:
-            resolved = path.resolve(strict=False)
-            resolved.stat()
-        except FileNotFoundError as exc:
-            raise ResourceFileMissingError("封面文件不存在") from exc
-        except PermissionError as exc:
-            raise ResourceAccessDeniedError("无法访问封面文件") from exc
-        except OSError as exc:
-            raise ResourceAccessDeniedError("无法读取封面文件信息") from exc
-
-        if not resolved.is_file():
-            raise ResourceNotFileError("封面路径不是普通文件")
-
-        return str(resolved)
+    def _cleanup_orphan_cover(self, cover_path: str | None) -> None:
+        if not cover_path:
+            return
+        if self.repository.count_by_cover_path(cover_path) == 0:
+            self.cover_store.delete_if_managed(cover_path)
