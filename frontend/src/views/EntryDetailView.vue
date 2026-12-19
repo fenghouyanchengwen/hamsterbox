@@ -29,6 +29,7 @@ import type {
   TagRef,
 } from '../types/api'
 import { describeApiError } from '../utils/error'
+import { entryCoverUrl, isImagePath } from '../utils/cover'
 import { formatBytes, formatDateTime } from '../utils/format'
 
 /**
@@ -229,6 +230,83 @@ async function removeTag(entryTag: EntryTag) {
     entryTags.value = entryTags.value.filter((item) => item.tag_id !== entryTag.tag_id)
   } catch (error) {
     errorMessage.value = describeApiError(error, '移出标签失败')
+  }
+}
+
+/* ---- 封面 ---- */
+
+const coverBusy = ref(false)
+const coverError = ref(false)
+
+/** 封面图加载失败时回退首字渐变（后端封面读取路由未提供时也会走这里） */
+const showCoverImage = computed(() => props.entry.has_cover && !coverError.value)
+
+watch(
+  () => [props.entry.id, props.entry.updated_at],
+  () => {
+    coverError.value = false
+  },
+)
+
+/** 占位渐变色：与卡片/瓦片保持一致，用条目 id 派生 */
+const coverPlaceholderStyle = computed(() => {
+  const hue = (props.entry.id * 47) % 360
+  return {
+    backgroundImage: `linear-gradient(135deg, hsl(${hue}, 70%, 90%), hsl(${(hue + 40) % 360}, 65%, 80%))`,
+  }
+})
+
+async function chooseCover(): Promise<void> {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  if (!bridgeReady.value) {
+    errorMessage.value =
+      '设置封面需要在桌面窗口中操作：运行 python desktop/launcher.py，在弹出窗口里点「设置封面」。'
+    return
+  }
+
+  let picked: string[]
+  try {
+    picked = await pickFiles()
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '无法打开文件选择器')
+    return
+  }
+  if (picked.length === 0) {
+    infoMessage.value = '没有选择文件'
+    return
+  }
+
+  const path = picked[0]
+  if (!isImagePath(path)) {
+    errorMessage.value = '请选择图片文件（png / jpg / jpeg / webp / gif / bmp）'
+    return
+  }
+
+  coverBusy.value = true
+  try {
+    const updated = await updateEntry(props.entry.id, { cover_path: path })
+    infoMessage.value = '封面已更新'
+    emit('updated', updated)
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '设置封面失败')
+  } finally {
+    coverBusy.value = false
+  }
+}
+
+async function clearCover(): Promise<void> {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  coverBusy.value = true
+  try {
+    const updated = await updateEntry(props.entry.id, { cover_path: null })
+    infoMessage.value = '封面已清除'
+    emit('updated', updated)
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '清除封面失败')
+  } finally {
+    coverBusy.value = false
   }
 }
 
@@ -497,6 +575,48 @@ watch(
         </ul>
       </section>
 
+      <!-- 封面 -->
+      <section class="section">
+        <div class="section-head">
+          <h3 class="section-title">封面</h3>
+        </div>
+        <div class="cover-row">
+          <div class="cover-preview" :style="coverPlaceholderStyle">
+            <img
+              v-if="showCoverImage"
+              class="cover-img"
+              :src="entryCoverUrl(entry)"
+              :alt="entry.title"
+              @error="coverError = true"
+            />
+            <span v-else class="cover-initial">{{ entry.title.slice(0, 1) }}</span>
+          </div>
+          <div class="cover-actions">
+            <div class="cover-buttons">
+              <button class="btn" type="button" :disabled="coverBusy" @click="chooseCover">
+                {{ coverBusy ? '处理中…' : entry.has_cover ? '更换封面' : '设置封面' }}
+              </button>
+              <button
+                v-if="entry.has_cover"
+                class="btn btn-ghost"
+                type="button"
+                :disabled="coverBusy"
+                @click="clearCover"
+              >
+                清除封面
+              </button>
+            </div>
+            <p class="faint">
+              {{
+                bridgeReady
+                  ? '从本机选择一张图片（png / jpg / jpeg / webp / gif / bmp）作为封面，只记录路径，不移动文件。'
+                  : '设置封面需要桌面窗口：浏览器拿不到文件的真实路径。'
+              }}
+            </p>
+          </div>
+        </div>
+      </section>
+
       <!-- 简介 -->
       <section class="section">
         <h3 class="section-title">简介</h3>
@@ -751,6 +871,52 @@ watch(
   font-size: 13px;
   color: var(--text-dim);
   font-weight: 600;
+}
+
+/* ---- 封面 ---- */
+
+.cover-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cover-preview {
+  flex: none;
+  width: 72px;
+  height: 96px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cover-initial {
+  color: #fff;
+  font-size: 28px;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.cover-actions {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cover-buttons {
+  display: flex;
+  gap: 6px;
 }
 
 /* ---- 编辑表单 ---- */

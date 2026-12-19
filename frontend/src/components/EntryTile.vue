@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { entryTypeLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
+import { entryCoverUrl } from '../utils/cover'
 
 /**
  * 图标视图下的条目瓦片。
  *
  * 与列表卡片共用同一份数据，只是把封面放大、正文压缩。
- * 封面目前不可用（后端只给 has_cover 布尔值），统一用首字渐变占位。
+ * 有封面图时显示图片（加载失败回退首字渐变占位）。
  */
 const props = withDefaults(
   defineProps<{
@@ -34,6 +35,16 @@ const coverStyle = computed(() => {
 
 const initial = computed(() => props.entry.title.slice(0, 1))
 const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+
+/** 封面图加载失败时回退首字渐变（后端封面读取路由尚未提供时也会走这里） */
+const coverError = ref(false)
+watch(
+  () => [props.entry.id, props.entry.updated_at],
+  () => {
+    coverError.value = false
+  },
+)
+const showCoverImage = computed(() => props.entry.has_cover && !coverError.value)
 </script>
 
 <template>
@@ -45,7 +56,14 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
     @click="emit('select', entry)"
   >
     <div class="cover" :style="coverStyle">
-      <span class="initial">{{ initial }}</span>
+      <img
+        v-if="showCoverImage"
+        class="cover-img"
+        :src="entryCoverUrl(entry)"
+        :alt="entry.title"
+        @error="coverError = true"
+      />
+      <span v-else class="initial">{{ initial }}</span>
       <span class="type">{{ typeLabel }}</span>
       <span v-if="selectable" class="check" :class="{ on: checked }">
         {{ checked ? '✓' : '' }}
@@ -120,6 +138,15 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
   font-size: 30px;
   font-weight: 600;
   text-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .type {

@@ -9,7 +9,7 @@ import {
   listEntries,
   recordSearchHistory,
 } from '../api/client'
-import { appearance } from '../appearance'
+import { appearance, setEntryLayout } from '../appearance'
 import { USE_MOCK } from '../config'
 import { ENTRY_TYPE_OPTIONS } from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
@@ -294,6 +294,26 @@ async function submitForm() {
         </p>
       </div>
       <div class="header-actions">
+        <div class="view-switch" role="group" aria-label="条目视图">
+          <button
+            class="view-btn"
+            :class="{ active: layout === 'list' }"
+            type="button"
+            title="列表视图：一行显示标题、类型与简介"
+            @click="setEntryLayout('list')"
+          >
+            列表
+          </button>
+          <button
+            class="view-btn"
+            :class="{ active: layout === 'grid' }"
+            type="button"
+            title="图标视图：按封面网格排布"
+            @click="setEntryLayout('grid')"
+          >
+            图标
+          </button>
+        </div>
         <button class="btn" :class="{ 'btn-primary': batchMode }" type="button" @click="toggleBatchMode">
           {{ batchMode ? '退出批量' : '批量' }}
         </button>
@@ -499,6 +519,8 @@ async function submitForm() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 始终预留滚动条宽度：内容满屏时不抖动；未满一屏时轨道不可见（auto 不生成滑块） */
+  scrollbar-gutter: stable;
 }
 
 .list {
@@ -518,8 +540,41 @@ async function submitForm() {
 
 .header-actions {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex: none;
+}
+
+/* 视图切换：与设置页分段控件同款，但更紧凑，放在列表头部随手可用 */
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.view-btn {
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.view-btn + .view-btn {
+  border-left: 1px solid var(--border);
+}
+
+.view-btn:hover {
+  background: var(--panel-alt);
+}
+
+.view-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 /* ---- 批量操作条 ---- */

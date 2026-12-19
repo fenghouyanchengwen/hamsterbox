@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { getHealth, listTagCategories, listTags } from './api/client'
+import { appearance } from './appearance'
 import EmptyState from './components/EmptyState.vue'
 import TagChip from './components/TagChip.vue'
 import { USE_MOCK } from './config'
@@ -24,6 +25,17 @@ type Pane = 'library' | 'recycle' | 'settings' | 'stats'
 
 const pane = ref<Pane>('library')
 const selectedEntry = ref<Entry | null>(null)
+
+/**
+ * 图标视图下、还没选中条目时，让条目总览占满「列表 + 详情」两栏；
+ * 一旦选中某个条目，就收缩回默认列表宽度，右侧出现详情。
+ */
+const expandList = computed(
+  () =>
+    pane.value === 'library' &&
+    appearance.value.entryLayout === 'grid' &&
+    selectedEntry.value === null,
+)
 const selectedTagIds = ref<number[]>([])
 const categories = ref<TagCategory[]>([])
 const tags = ref<Tag[]>([])
@@ -237,7 +249,7 @@ function handleUpdated(entry: Entry) {
 
     <!-- 第二、三栏：列表 + 详情；设置页占满这两栏 -->
     <template v-if="pane === 'library'">
-      <section class="list-pane">
+      <section class="list-pane" :class="{ expanded: expandList }">
         <LibraryView
           :tag-refs="tagRefs"
           :categories="categories"
@@ -250,7 +262,7 @@ function handleUpdated(entry: Entry) {
         />
       </section>
 
-      <section class="detail-pane">
+      <section v-if="!expandList" class="detail-pane">
         <EntryDetailView
           v-if="selectedEntry"
           :entry="selectedEntry"
@@ -467,6 +479,13 @@ function handleUpdated(entry: Entry) {
   min-height: 0;
   border-right: 1px solid var(--border);
   background: var(--bg);
+}
+
+/* 图标视图且未选中条目：列表铺满两栏，详情栏暂时不渲染 */
+.list-pane.expanded {
+  flex: 1;
+  width: auto;
+  border-right: none;
 }
 
 .detail-pane {

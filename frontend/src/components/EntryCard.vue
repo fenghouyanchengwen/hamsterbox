@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { entryTypeLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
+import { entryCoverUrl } from '../utils/cover'
 import { formatDate } from '../utils/format'
 
 /**
@@ -41,6 +42,21 @@ const coverStyle = computed(() => {
 const coverInitial = computed(() => props.entry.title.slice(0, 1))
 
 const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+
+/**
+ * 封面图加载失败时回退到首字渐变占位。
+ *
+ * 后端目前还没有提供 `GET /api/entries/{id}/cover`，所以设置了封面的条目
+ * 也会走 fallback —— 等后端补上路由，这里不用改就能显示图片。
+ */
+const coverError = ref(false)
+watch(
+  () => [props.entry.id, props.entry.updated_at],
+  () => {
+    coverError.value = false
+  },
+)
+const showCoverImage = computed(() => props.entry.has_cover && !coverError.value)
 </script>
 
 <template>
@@ -59,7 +75,14 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
       @change="emit('select', entry)"
     />
     <div class="cover" :style="coverStyle">
-      <span class="cover-initial">{{ coverInitial }}</span>
+      <img
+        v-if="showCoverImage"
+        class="cover-img"
+        :src="entryCoverUrl(entry)"
+        :alt="entry.title"
+        @error="coverError = true"
+      />
+      <span v-else class="cover-initial">{{ coverInitial }}</span>
     </div>
 
     <div class="body">
@@ -130,6 +153,13 @@ const typeLabel = computed(() => entryTypeLabel(props.entry.type))
   font-size: 24px;
   font-weight: 600;
   text-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .body {
