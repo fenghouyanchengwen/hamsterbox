@@ -20,7 +20,8 @@ class SearchService:
 
         params = {
             "keyword": query.q,
-            "types": tuple(entry_type.value for entry_type in query.types),
+            "types": tuple(dict.fromkeys(entry_type.value for entry_type in query.types)),
+            "match_all_types": query.type_mode.value == "and",
             "tag_ids": tuple(query.tag_ids),
             "match_all_tags": query.tag_mode.value == "and",
             "rating_min": query.rating_min,
@@ -41,6 +42,7 @@ class SearchService:
                     id=row.id,
                     title=row.title,
                     type=EntryType(row.type),
+                    types=[EntryType(t) for t in row.types] if row.types else [EntryType(row.type)],
                     description=row.description,
                     created_at=row.created_at,
                     updated_at=row.updated_at,

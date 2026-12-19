@@ -15,6 +15,7 @@ router = APIRouter(prefix="/entries", tags=["entries"])
 def search_entries(
     q: str | None = Query(default=None, max_length=200, description="标题或简介关键词"),
     entry_type: list[EntryType] = Query(default_factory=list, alias="type"),
+    type_mode: TagMode = TagMode.OR,
     tag_id: list[int] = Query(default_factory=list),
     tag_mode: TagMode = TagMode.AND,
     rating_min: int | None = Query(default=None, ge=1, le=10),
@@ -28,6 +29,7 @@ def search_entries(
         EntryQuery(
             q=q,
             types=entry_type,
+            type_mode=type_mode,
             tag_ids=tag_id,
             tag_mode=tag_mode,
             rating_min=rating_min,

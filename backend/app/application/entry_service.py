@@ -151,6 +151,10 @@ class EntryService:
         values = payload.model_dump(exclude_unset=True)
         if "review" in values:
             self._validate_review(values["review"])
+        if "types" in values and values["types"]:
+            values["type"] = values["types"][0]
+        elif "type" in values and values["type"] is not None:
+            values["types"] = [values["type"]]
 
         old_cover_path: str | None = None
         new_cover_path: str | None = None
@@ -269,10 +273,12 @@ class EntryService:
         now = datetime.now(timezone.utc)
 
         try:
+            assert payload.type is not None
             return self.repository.create(
                 share_id=str(uuid4()),
                 title=payload.title,
                 entry_type=payload.type,
+                entry_types=payload.types,
                 description=payload.description,
                 cover_path=cover_path,
                 review=payload.review,

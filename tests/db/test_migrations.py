@@ -64,6 +64,9 @@ def test_upgrade_head_applies_member3_contract(
 
     try:
         assert "tag_categories" in _tables(engine)
+        assert "entry_types" in _tables(engine)
+        assert {"entry_id", "type", "position"} <= _columns(engine, "entry_types")
+        assert "ix_entry_types_type" in _indexes(engine, "entry_types")
 
         tags = _columns(engine, "tags")
         assert {"category_id", "normalized_name"} <= tags
@@ -87,7 +90,7 @@ def test_upgrade_head_applies_member3_contract(
             version = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert version == "0002_tag_category_review"
+            assert version == "0003_entry_multi_types"
 
             assert connection.execute(text("PRAGMA foreign_key_check")).fetchall() == []
     finally:

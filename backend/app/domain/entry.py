@@ -41,6 +41,18 @@ class EntryType(str, Enum):
     OTHER = "other"
 
 
+def _normalize_entry_types(values: list[EntryType]) -> list[EntryType]:
+    deduplicated: list[EntryType] = []
+    seen: set[EntryType] = set()
+    for item in values:
+        if item not in seen:
+            seen.add(item)
+            deduplicated.append(item)
+    if not deduplicated:
+        raise ValueError("至少需要选择一个条目类型")
+    return deduplicated
+
+
 class LifecycleState(str, Enum):
     LIBRARY = "library"
     TEMPORARY = "temporary"
@@ -48,7 +60,8 @@ class LifecycleState(str, Enum):
 
 class EntryCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    type: EntryType
+    type: EntryType | None = None
+    types: list[EntryType] | None = None
     description: str | None = Field(default=None, max_length=20_000)
     review: str | None = Field(default=None, max_length=10_000)
     cover_path: str | None = None
@@ -61,10 +74,26 @@ class EntryCreate(BaseModel):
             raise ValueError("标题不能为空")
         return value
 
+    @model_validator(mode="after")
+    def normalize_type_and_types(self) -> "EntryCreate":
+        if self.types is not None:
+            normalized = _normalize_entry_types(self.types)
+            if self.type is not None and self.type not in normalized:
+                normalized = [self.type, *normalized]
+            self.types = normalized
+            self.type = normalized[0]
+            return self
+
+        if self.type is None:
+            raise ValueError("条目类型不能为空")
+        self.types = [self.type]
+        return self
+
 
 class EntryUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     type: EntryType | None = None
+    types: list[EntryType] | None = None
     description: str | None = Field(default=None, max_length=20_000)
     review: str | None = Field(default=None, max_length=10_000)
     cover_path: str | None = None
@@ -87,6 +116,14 @@ class EntryUpdate(BaseModel):
             raise ValueError("标题不能为空")
         if "type" in self.model_fields_set and self.type is None:
             raise ValueError("条目类型不能为空")
+        if "types" in self.model_fields_set:
+            if self.types is None:
+                raise ValueError("条目类型不能为空")
+            normalized = _normalize_entry_types(self.types)
+            if self.type is not None and self.type not in normalized:
+                normalized = [self.type, *normalized]
+            self.types = normalized
+            self.type = normalized[0]
         return self
 
 
@@ -175,6 +212,7 @@ class EntryRead(BaseModel):
     share_id: str
     title: str
     type: EntryType
+    types: list[EntryType] = Field(default_factory=list)
     description: str | None
     review: str | None = None
     lifecycle_state: LifecycleState = LifecycleState.LIBRARY
@@ -186,6 +224,17 @@ class EntryRead(BaseModel):
     @classmethod
     def ensure_utc_timestamps(cls, value: datetime) -> datetime:
         return ensure_utc(value)
+
+    @model_validator(mode="after")
+    def ensure_types_populated(self) -> "EntryRead":
+        if not self.types:
+            self.types = [self.type]
+        else:
+            normalized = _normalize_entry_types(self.types)
+            if self.type not in normalized:
+                normalized = [self.type, *normalized]
+            self.types = normalized
+        return self
 
 
 class EntryDetail(EntryRead):

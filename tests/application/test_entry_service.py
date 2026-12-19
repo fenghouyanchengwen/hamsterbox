@@ -47,14 +47,17 @@ class InMemoryEntryRepository:
         updated_at: datetime,
         review: str | None = None,
         lifecycle_state: LifecycleState = LifecycleState.LIBRARY,
+        entry_types: list[EntryType] | None = None,
     ) -> EntryRead:
         entry_id = self.next_id
         self.cover_paths[entry_id] = cover_path
+        resolved_types = entry_types if entry_types else [entry_type]
         item = EntryRead(
             id=entry_id,
             share_id=share_id,
             title=title,
-            type=entry_type,
+            type=resolved_types[0],
+            types=resolved_types,
             description=description,
             review=review,
             lifecycle_state=lifecycle_state,

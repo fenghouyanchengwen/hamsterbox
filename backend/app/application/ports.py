@@ -47,6 +47,7 @@ class EntryRepository(Protocol):
         updated_at: datetime,
         review: str | None = None,
         lifecycle_state: LifecycleState = LifecycleState.LIBRARY,
+        entry_types: list[EntryType] | None = None,
     ) -> EntryRead:
         ...
 
@@ -221,6 +222,7 @@ class EntryQueryRepository(Protocol):
         sort: str,
         limit: int,
         offset: int,
+        match_all_types: bool = False,
     ) -> list[EntryQueryRow]:
         ...
 
@@ -233,6 +235,7 @@ class EntryQueryRepository(Protocol):
         match_all_tags: bool,
         rating_min: int | None,
         rating_max: int | None,
+        match_all_types: bool = False,
     ) -> int:
         ...
 
