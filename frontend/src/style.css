@@ -6,11 +6,11 @@
  * - 组件样式写在自己的 <style scoped> 里
  *
  * 主题由 appearance.ts 控制：它会在 <html> 上设置
- *   data-theme="light" | "dark"   与   data-density="comfortable" | "compact"
+ *   data-theme="light" | "dark" | "acorn"   与   data-density="comfortable" | "compact"
  */
 
 :root {
-  /* 浅色 */
+  /* 默认浅色（100% 保留既有基线色值） */
   --bg: #f7f8fa;
   --panel: #ffffff;
   --panel-alt: #fbfcfe;
@@ -24,6 +24,7 @@
   --accent: #5b8ff9;
   --accent-strong: #4a7ee8;
   --accent-soft: #eef3ff;
+  --accent-contrast: #ffffff;
 
   --danger: #e5484d;
   --danger-soft: #fdeeee;
@@ -38,6 +39,25 @@
   --warn: #f6bd16;
   --warn-soft: #fff4d6;
   --warn-ink: #7a5300;
+
+  /* 组件细节与质感变量（默认浅色与原硬编码完全一致） */
+  --shadow-card: 0 2px 8px rgb(31 31 31 / 6%);
+  --shadow-tile: 0 2px 8px rgb(0 0 0 / 8%);
+  --shadow-float: 0 6px 18px rgb(0 0 0 / 12%);
+  --shadow-dialog: 0 16px 48px rgb(0 0 0 / 24%);
+  --overlay-bg: rgb(0 0 0 / 38%);
+
+  --cover-sat-start: 70%;
+  --cover-light-start: 90%;
+  --cover-sat-end: 65%;
+  --cover-light-end: 80%;
+  --cover-initial-color: #ffffff;
+
+  --tile-badge-bg: rgb(255 255 255 / 78%);
+  --tile-badge-ink: #33404f;
+
+  --star-hover-bg: rgb(91 143 249 / 14%);
+  --star-disabled-fill: #c9bfa2;
 
   --radius: 10px;
   --radius-sm: 6px;
@@ -88,6 +108,75 @@
   --warn: #f6c445;
   --warn-soft: #3a2f14;
   --warn-ink: #f3d68a;
+
+  --accent-contrast: #ffffff;
+  --shadow-card: 0 4px 14px rgb(0 0 0 / 32%);
+  --shadow-tile: 0 4px 14px rgb(0 0 0 / 36%);
+  --shadow-float: 0 10px 26px rgb(0 0 0 / 46%);
+  --shadow-dialog: 0 20px 56px rgb(0 0 0 / 56%);
+  --overlay-bg: rgb(0 0 0 / 58%);
+
+  --cover-sat-start: 46%;
+  --cover-light-start: 35%;
+  --cover-sat-end: 42%;
+  --cover-light-end: 25%;
+  --cover-initial-color: #f1f5f9;
+
+  --tile-badge-bg: rgb(20 22 26 / 82%);
+  --tile-badge-ink: #e6e8ec;
+
+  --star-hover-bg: rgb(122 166 255 / 18%);
+  --star-disabled-fill: #6e6652;
+}
+
+/* 暖栗松果（藏书木屋主题）：暖羊皮纸米杏底 + 胡桃木深棕字 + 琥珀榛果橙主色 */
+:root[data-theme="acorn"] {
+  --bg: #f4ede2;
+  --panel: #fbf7f0;
+  --panel-alt: #efe6d8;
+  --border: #e2d5c3;
+  --border-strong: #ccbba5;
+
+  --text: #2c2119;
+  --text-dim: #6b5747;
+  --text-faint: #988371;
+
+  --accent: #c46a2b;
+  --accent-strong: #ad591f;
+  --accent-soft: #f5e3d0;
+  --accent-contrast: #fffaf4;
+
+  --danger: #c9463d;
+  --danger-soft: #faebe8;
+  --danger-ink: #8f2922;
+  --danger-border: #ebbfb9;
+
+  --success: #3a824c;
+  --success-soft: #e6f2e8;
+  --success-ink: #235931;
+  --success-border: #bedbc3;
+
+  --warn: #d9951a;
+  --warn-soft: #fbf0d4;
+  --warn-ink: #784d06;
+
+  --shadow-card: 0 3px 10px rgb(74 48 26 / 8%);
+  --shadow-tile: 0 3px 10px rgb(74 48 26 / 10%);
+  --shadow-float: 0 8px 22px rgb(62 39 20 / 14%);
+  --shadow-dialog: 0 18px 48px rgb(46 28 14 / 24%);
+  --overlay-bg: rgb(38 24 14 / 40%);
+
+  --cover-sat-start: 52%;
+  --cover-light-start: 84%;
+  --cover-sat-end: 48%;
+  --cover-light-end: 72%;
+  --cover-initial-color: #fffaf2;
+
+  --tile-badge-bg: rgb(251 247 240 / 88%);
+  --tile-badge-ink: #4a3728;
+
+  --star-hover-bg: rgb(196 106 43 / 15%);
+  --star-disabled-fill: #c7b49b;
 }
 
 /* 紧凑密度：缩小圆角、间距与控制件内边距 */
@@ -169,7 +258,7 @@ textarea {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
 }
 
 .btn-primary:hover:not(:disabled) {

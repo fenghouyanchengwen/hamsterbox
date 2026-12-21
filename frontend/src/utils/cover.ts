@@ -55,3 +55,14 @@ export function shouldLoadCover(entry: CoverLike): boolean {
 export function entryCoverUrl(entry: CoverLike): string {
   return `/api/entries/${entry.id}/cover?v=${encodeURIComponent(entry.updated_at)}`
 }
+
+/**
+ * 无封面时的稳定占位渐变。
+ * 色相由条目 id 决定，饱和度与明度通过全局主题 CSS 变量控制，
+ * 切换深色或暖栗松果主题时自动匹配明暗质感，不会出现刺眼白块。
+ */
+export function entryCoverGradient(entryId: number): string {
+  const hue = (entryId * 47) % 360
+  const endHue = (hue + 40) % 360
+  return `linear-gradient(135deg, hsl(${hue}, var(--cover-sat-start), var(--cover-light-start)), hsl(${endHue}, var(--cover-sat-end), var(--cover-light-end)))`
+}

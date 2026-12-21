@@ -2,7 +2,16 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { getVersion } from '../api/client'
-import { appearance, setDensity, setTheme, type Density, type ThemeMode } from '../appearance'
+import {
+  THEME_PRESETS,
+  appearance,
+  getThemePreset,
+  setDensity,
+  setTheme,
+  type Density,
+} from '../appearance'
+import RatingScale from '../components/RatingScale.vue'
+import TagChip from '../components/TagChip.vue'
 import TagManager from '../components/TagManager.vue'
 
 /**
@@ -25,17 +34,12 @@ const sections: { value: Section; label: string; hint: string }[] = [
   { value: 'other', label: '其他', hint: '库位置、索引与版本' },
 ]
 
-const themeOptions: { value: ThemeMode; label: string }[] = [
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
-  { value: 'system', label: '跟随系统' },
-]
-
 const densityOptions: { value: Density; label: string }[] = [
   { value: 'comfortable', label: '舒适' },
   { value: 'compact', label: '紧凑' },
 ]
 
+const previewScore = ref<number | null>(9)
 const version = ref('—')
 
 onMounted(async () => {
@@ -47,17 +51,7 @@ onMounted(async () => {
   }
 })
 
-/** 只有"跟随系统"时才有实际生效的明暗需要额外说明 */
-const themeNote = computed(() => {
-  if (appearance.value.theme !== 'system') {
-    return ''
-  }
-  const dark =
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false
-  return dark ? '系统为深色，正在跟随' : '系统为浅色，正在跟随'
-})
+const currentTheme = computed(() => getThemePreset(appearance.value.theme))
 </script>
 
 <template>
@@ -83,24 +77,152 @@ const themeNote = computed(() => {
       <template v-if="section === 'appearance'">
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">主题</span>
-            <span v-if="themeNote" class="badge">{{ themeNote }}</span>
+            <span class="panel-title">界面主题</span>
+            <span class="badge">当前：{{ currentTheme.label }}</span>
           </div>
           <div class="panel-body">
-            <div class="segmented">
+            <div class="theme-grid" role="radiogroup" aria-label="界面主题">
               <button
-                v-for="option in themeOptions"
-                :key="option.value"
-                class="segmented-item"
-                :class="{ active: appearance.theme === option.value }"
+                v-for="preset in THEME_PRESETS"
+                :key="preset.id"
+                class="theme-card"
+                :class="{ active: appearance.theme === preset.id }"
                 type="button"
-                @click="setTheme(option.value)"
+                role="radio"
+                :aria-checked="appearance.theme === preset.id"
+                @click="setTheme(preset.id)"
               >
-                {{ option.label }}
+                <!-- 三栏微缩示意：侧栏 + 列表 + 详情 -->
+                <div
+                  class="theme-swatch"
+                  :style="{
+                    backgroundColor: preset.preview.bg,
+                    borderColor: preset.preview.border,
+                  }"
+                  aria-hidden="true"
+                >
+                  <div
+                    class="swatch-sidebar"
+                    :style="{
+                      backgroundColor: preset.preview.sidebar,
+                      borderRightColor: preset.preview.border,
+                    }"
+                  >
+                    <div class="swatch-brand">
+                      <span class="swatch-dot" :style="{ backgroundColor: preset.preview.accent }" />
+                      <span class="swatch-bar w-60" :style="{ backgroundColor: preset.preview.text }" />
+                    </div>
+                    <div
+                      class="swatch-nav-active"
+                      :style="{
+                        backgroundColor: preset.preview.accentSoft,
+                        color: preset.preview.accent,
+                      }"
+                    >
+                      <span class="swatch-bar w-70" :style="{ backgroundColor: preset.preview.accent }" />
+                    </div>
+                    <span class="swatch-bar w-50" :style="{ backgroundColor: preset.preview.border }" />
+                    <span class="swatch-bar w-60" :style="{ backgroundColor: preset.preview.border }" />
+                  </div>
+
+                  <div class="swatch-list">
+                    <div
+                      class="swatch-card"
+                      :style="{
+                        backgroundColor: preset.preview.panel,
+                        borderColor: preset.preview.accent,
+                        boxShadow: `0 0 0 1px ${preset.preview.accentSoft}`,
+                      }"
+                    >
+                      <span
+                        class="swatch-cover"
+                        :style="{ backgroundColor: preset.preview.accentSoft }"
+                      />
+                      <div class="swatch-lines">
+                        <span class="swatch-bar w-80" :style="{ backgroundColor: preset.preview.text }" />
+                        <span class="swatch-bar w-55" :style="{ backgroundColor: preset.preview.textDim }" />
+                      </div>
+                    </div>
+                    <div
+                      class="swatch-card"
+                      :style="{
+                        backgroundColor: preset.preview.panel,
+                        borderColor: preset.preview.border,
+                      }"
+                    >
+                      <span
+                        class="swatch-cover"
+                        :style="{ backgroundColor: preset.preview.panelAlt }"
+                      />
+                      <div class="swatch-lines">
+                        <span class="swatch-bar w-70" :style="{ backgroundColor: preset.preview.text }" />
+                        <span class="swatch-bar w-45" :style="{ backgroundColor: preset.preview.border }" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    class="swatch-detail"
+                    :style="{
+                      backgroundColor: preset.preview.panel,
+                      borderLeftColor: preset.preview.border,
+                    }"
+                  >
+                    <span class="swatch-bar w-75" :style="{ backgroundColor: preset.preview.text }" />
+                    <div class="swatch-stars" :style="{ color: preset.preview.warn }">★★★★☆</div>
+                    <span class="swatch-bar w-90" :style="{ backgroundColor: preset.preview.border }" />
+                    <span
+                      class="swatch-cta"
+                      :style="{ backgroundColor: preset.preview.accent }"
+                    />
+                  </div>
+                </div>
+
+                <div class="theme-meta">
+                  <div class="theme-title-row">
+                    <span class="theme-name">{{ preset.label }}</span>
+                    <span class="theme-tag">{{ preset.badge }}</span>
+                    <span
+                      class="theme-check"
+                      :class="{ on: appearance.theme === preset.id }"
+                      aria-hidden="true"
+                    >
+                      {{ appearance.theme === preset.id ? '✓' : '' }}
+                    </span>
+                  </div>
+                  <p class="theme-desc">{{ preset.description }}</p>
+                  <div class="theme-dots" aria-hidden="true">
+                    <span
+                      class="palette-dot"
+                      title="背景色"
+                      :style="{ backgroundColor: preset.preview.bg, borderColor: preset.preview.border }"
+                    />
+                    <span
+                      class="palette-dot"
+                      title="面板色"
+                      :style="{ backgroundColor: preset.preview.panel, borderColor: preset.preview.border }"
+                    />
+                    <span
+                      class="palette-dot"
+                      title="主文字色"
+                      :style="{ backgroundColor: preset.preview.text, borderColor: preset.preview.border }"
+                    />
+                    <span
+                      class="palette-dot"
+                      title="强调色"
+                      :style="{ backgroundColor: preset.preview.accent, borderColor: preset.preview.accent }"
+                    />
+                    <span
+                      class="palette-dot"
+                      title="评分色"
+                      :style="{ backgroundColor: preset.preview.warn, borderColor: preset.preview.warn }"
+                    />
+                  </div>
+                </div>
               </button>
             </div>
             <p class="faint">
-              深色主题覆盖整个界面配色；「跟随系统」会在系统切换深浅色时自动跟随。
+              点击卡片即可实时切换全局配色，首次打开默认使用「默认浅色」。
             </p>
           </div>
         </div>
@@ -132,13 +254,20 @@ const themeNote = computed(() => {
 
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">预览</span>
+            <span class="panel-title">实时预览</span>
           </div>
           <div class="panel-body">
             <div class="preview">
               <div class="preview-card">
-                <div class="preview-title">三体（全集）</div>
+                <div class="preview-head">
+                  <div class="preview-title">三体（全集）</div>
+                  <span class="badge">书籍</span>
+                </div>
                 <div class="preview-desc">科幻长篇三部曲，从文革背景写到宇宙终结。</div>
+                <div class="preview-tags">
+                  <TagChip name="科幻硬核" :color="currentTheme.preview.accent" active />
+                  <RatingScale :rating="previewScore" @change="previewScore = $event" />
+                </div>
                 <div class="preview-actions">
                   <button class="btn btn-primary" type="button">主按钮</button>
                   <button class="btn" type="button">次按钮</button>
@@ -286,6 +415,253 @@ const themeNote = computed(() => {
   color: var(--warn-ink);
 }
 
+/* ---- 主题预览卡片 ---- */
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  transition:
+    border-color 0.16s,
+    box-shadow 0.16s,
+    transform 0.16s,
+    background 0.16s;
+}
+
+.theme-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card);
+  transform: translateY(-1px);
+}
+
+.theme-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.theme-card.active {
+  border-color: var(--accent);
+  background: var(--panel-alt);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.theme-swatch {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 64px;
+  height: 92px;
+  width: 100%;
+  border: 1px solid;
+  border-radius: calc(var(--radius) - 3px);
+  overflow: hidden;
+}
+
+.swatch-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 6px;
+  border-right: 1px solid;
+}
+
+.swatch-brand {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.swatch-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.swatch-nav-active {
+  display: flex;
+  align-items: center;
+  height: 13px;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.swatch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+}
+
+.swatch-card {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid;
+  border-radius: 5px;
+}
+
+.swatch-cover {
+  flex: none;
+  width: 15px;
+  height: 20px;
+  border-radius: 3px;
+}
+
+.swatch-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.swatch-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 7px;
+  border-left: 1px solid;
+}
+
+.swatch-stars {
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: -0.5px;
+}
+
+.swatch-cta {
+  margin-top: auto;
+  width: 34px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.swatch-bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+}
+
+.w-45 {
+  width: 45%;
+}
+
+.w-50 {
+  width: 50%;
+}
+
+.w-55 {
+  width: 55%;
+}
+
+.w-60 {
+  width: 60%;
+}
+
+.w-70 {
+  width: 70%;
+}
+
+.w-75 {
+  width: 75%;
+}
+
+.w-80 {
+  width: 80%;
+}
+
+.w-90 {
+  width: 90%;
+}
+
+.theme-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.theme-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.theme-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.theme-tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.theme-card.active .theme-tag {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.theme-check {
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  color: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.theme-check.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.theme-desc {
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.theme-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.palette-dot {
+  width: 13px;
+  height: 13px;
+  border: 1px solid;
+  border-radius: 50%;
+}
+
 .preview {
   padding: 12px;
   border: 1px dashed var(--border-strong);
@@ -296,11 +672,19 @@ const themeNote = computed(() => {
 .preview-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .preview-title {
@@ -310,6 +694,13 @@ const themeNote = computed(() => {
 .preview-desc {
   color: var(--text-dim);
   font-size: 12px;
+}
+
+.preview-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .preview-actions {
