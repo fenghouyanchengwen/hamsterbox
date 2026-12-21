@@ -82,5 +82,6 @@ python desktop/launcher.py
 ## 文档
 
 - [技术架构](docs/architecture.md)
+- [本地只读 MCP 服务](docs/local-mcp.md)
 - [分支与提交规范](docs/branching.md)
 - [会议记录模板](docs/meetings/README.md)
