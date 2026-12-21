@@ -274,11 +274,12 @@ watch(
 /** 并发取若干条目的标签评分（限制并发，避免一次打爆连接池） */
 async function loadEntryRatings(
   ids: number[],
+  requestId: number,
 ): Promise<Map<number, Map<number, number | null>>> {
   const result = new Map<number, Map<number, number | null>>()
   const queue = [...ids]
   const worker = async (): Promise<void> => {
-    while (queue.length > 0) {
+    while (queue.length > 0 && requestId === latestRequest) {
       const id = queue.shift()
       if (id === undefined) {
         return
@@ -302,7 +303,11 @@ async function loadEntryRatings(
 
 /* ---- 拉列表 ---- */
 
+// 连续拖动或清空区间时，较慢的旧查询不能覆盖最新列表和加载状态。
+let latestRequest = 0
+
 async function load() {
+  const requestId = ++latestRequest
   loading.value = true
   errorMessage.value = ''
 
@@ -318,6 +323,7 @@ async function load() {
   try {
     if (rangeFilters.length === 0) {
       const page = await listEntries({ ...baseParams, page: 1, page_size: 50 })
+      if (requestId !== latestRequest) return
       entries.value = page.items
       total.value = page.total
       ratingNote.value = ''
@@ -330,12 +336,14 @@ async function load() {
     let pageNo = 1
     do {
       const page = await listEntries({ ...baseParams, page: pageNo, page_size: 200 })
+      if (requestId !== latestRequest) return
       serverTotal = page.total
       collected.push(...page.items)
       pageNo += 1
     } while (collected.length < serverTotal && pageNo <= 5)
 
-    const ratings = await loadEntryRatings(collected.map((item) => item.id))
+    const ratings = await loadEntryRatings(collected.map((item) => item.id), requestId)
+    if (requestId !== latestRequest) return
     const filtered = collected.filter((entry) =>
       rangeFilters.every(({ tagId, min, max }) => {
         const rating = ratings.get(entry.id)?.get(tagId)
@@ -350,12 +358,13 @@ async function load() {
         ? `评分范围仅在前 ${collected.length} / ${serverTotal} 个候选中筛选`
         : ''
   } catch (error) {
+    if (requestId !== latestRequest) return
     entries.value = []
     total.value = 0
     ratingNote.value = ''
     errorMessage.value = describeApiError(error, '无法加载条目列表')
   } finally {
-    loading.value = false
+    if (requestId === latestRequest) loading.value = false
   }
 }
 
