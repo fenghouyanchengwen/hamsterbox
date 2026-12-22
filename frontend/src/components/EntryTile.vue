@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import { entryTypeLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
-import { entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
+import { entryCoverGradient, entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
 
 /**
  * 图标视图下的条目瓦片。
@@ -26,12 +26,9 @@ const emit = defineEmits<{
   (e: 'select', entry: Entry): void
 }>()
 
-const coverStyle = computed(() => {
-  const hue = (props.entry.id * 47) % 360
-  return {
-    backgroundImage: `linear-gradient(135deg, hsl(${hue}, 70%, 90%), hsl(${(hue + 40) % 360}, 65%, 80%))`,
-  }
-})
+const coverStyle = computed(() => ({
+  backgroundImage: entryCoverGradient(props.entry.id),
+}))
 
 const initial = computed(() => props.entry.title.slice(0, 1))
 const typeLabel = computed(() => entryTypeLabel(props.entry.type))
@@ -93,7 +90,7 @@ function onCoverError(): void {
 
 .tile:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+  box-shadow: var(--shadow-tile);
 }
 
 .tile.selected {
@@ -139,7 +136,7 @@ function onCoverError(): void {
 }
 
 .initial {
-  color: #fff;
+  color: var(--cover-initial-color);
   font-size: 30px;
   font-weight: 600;
   text-shadow: 0 1px 2px rgb(0 0 0 / 12%);
@@ -160,8 +157,8 @@ function onCoverError(): void {
   bottom: 5px;
   padding: 0 5px;
   border-radius: 4px;
-  background: rgb(255 255 255 / 78%);
-  color: #33404f;
+  background: var(--tile-badge-bg);
+  color: var(--tile-badge-ink);
   font-size: 10.5px;
   line-height: 1.6;
 }

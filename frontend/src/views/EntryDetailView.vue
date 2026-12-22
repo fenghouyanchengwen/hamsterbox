@@ -34,6 +34,7 @@ import { describeApiError } from '../utils/error'
 import {
   COVER_MAX_BYTES,
   COVER_MIME_TYPES,
+  entryCoverGradient,
   entryCoverUrl,
   forgetCoverMissing,
   markCoverMissing,
@@ -279,13 +280,10 @@ watch(
   },
 )
 
-/** 占位渐变色：与卡片/瓦片保持一致，用条目 id 派生 */
-const coverPlaceholderStyle = computed(() => {
-  const hue = (props.entry.id * 47) % 360
-  return {
-    backgroundImage: `linear-gradient(135deg, hsl(${hue}, 70%, 90%), hsl(${(hue + 40) % 360}, 65%, 80%))`,
-  }
-})
+/** 占位渐变色：与卡片/瓦片保持一致，用条目 id 派生并随主题明暗自适应 */
+const coverPlaceholderStyle = computed(() => ({
+  backgroundImage: entryCoverGradient(props.entry.id),
+}))
 
 async function chooseCover(): Promise<void> {
   coverInput.value?.click()
@@ -943,7 +941,7 @@ watch(
 }
 
 .cover-initial {
-  color: #fff;
+  color: var(--cover-initial-color);
   font-size: 28px;
   font-weight: 600;
   text-shadow: 0 1px 2px rgb(0 0 0 / 12%);

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import { entryTypeLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
-import { entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
+import { entryCoverGradient, entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
 import { formatDate } from '../utils/format'
 
 /**
@@ -31,13 +31,10 @@ const emit = defineEmits<{
   (e: 'select', entry: Entry): void
 }>()
 
-/** 没有封面时用条目 id 生成稳定的渐变色，避免所有卡片长得一样 */
-const coverStyle = computed(() => {
-  const hue = (props.entry.id * 47) % 360
-  return {
-    backgroundImage: `linear-gradient(135deg, hsl(${hue}, 70%, 90%), hsl(${(hue + 40) % 360}, 65%, 80%))`,
-  }
-})
+/** 没有封面时用条目 id 生成稳定的渐变色，饱和度/明度随主题变量自适应 */
+const coverStyle = computed(() => ({
+  backgroundImage: entryCoverGradient(props.entry.id),
+}))
 
 const coverInitial = computed(() => props.entry.title.slice(0, 1))
 
@@ -115,7 +112,7 @@ function onCoverError(): void {
 
 .card:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 2px 8px rgb(31 31 31 / 6%);
+  box-shadow: var(--shadow-card);
 }
 
 .card.selected {
@@ -152,7 +149,7 @@ function onCoverError(): void {
 }
 
 .cover-initial {
-  color: #fff;
+  color: var(--cover-initial-color);
   font-size: 24px;
   font-weight: 600;
   text-shadow: 0 1px 2px rgb(0 0 0 / 12%);

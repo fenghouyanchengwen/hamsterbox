@@ -50,7 +50,7 @@ function onOverlayClick(): void {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgb(0 0 0 / 38%);
+  background: var(--overlay-bg);
 }
 
 .dialog {
@@ -61,7 +61,7 @@ function onOverlayClick(): void {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--panel);
-  box-shadow: 0 16px 48px rgb(0 0 0 / 24%);
+  box-shadow: var(--shadow-dialog);
   overflow: hidden;
 }
 
