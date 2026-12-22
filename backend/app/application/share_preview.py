@@ -113,6 +113,8 @@ def _check_semantics(manifest):
             raise SharePreviewError("条目标题不能为空")
         if entry["share_id"] in entry_ids:
             raise SharePreviewError("条目分享标识重复")
+        if "types" in entry and entry["types"][0] != entry["type"]:
+            raise SharePreviewError("体裁列表的第一项必须是主体裁 type")
         entry_ids.add(entry["share_id"])
         refs = set()
         for tag in entry["tags"]:

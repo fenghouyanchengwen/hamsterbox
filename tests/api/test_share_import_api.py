@@ -454,3 +454,51 @@ def test_broken_cover_imports_metadata_without_cover(libraries, tmp_path, monkey
     assert not covers_dir.exists()
     with receiver() as session:
         assert session.scalars(select(EntryModel)).one().cover_path is None
+
+
+def test_multiple_types_roundtrip_and_stay_searchable(libraries):
+    client, active, (_, receiver) = libraries
+    created = client.post("/api/entries", json={"title": "游戏和原声", "types": ["game", "audio"]})
+    assert created.status_code == 201, created.text
+    exported = client.post("/api/share/export", json={"entry_ids": [created.json()["id"]]})
+    assert exported.status_code == 200, exported.text
+    with ZipFile(BytesIO(exported.content)) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    assert manifest["entries"][0]["type"] == "game"
+    assert manifest["entries"][0]["types"] == ["game", "audio"]
+
+    active[0] = receiver
+    preview = client.post(PREVIEW, content=exported.content, headers=BINARY)
+    assert preview.status_code == 200, preview.text
+    imported = client.post(
+        IMPORT, params={"preview_sha256": preview.json()["package_sha256"]},
+        content=exported.content, headers=BINARY,
+    )
+    assert imported.status_code == 200, imported.text
+    entry_id = imported.json()["imported"][0]["entry_id"]
+    assert client.get(f"/api/entries/{entry_id}").json()["types"] == ["game", "audio"]
+    for entry_type in ("game", "audio"):
+        found = client.get("/api/entries", params={"type": entry_type})
+        assert found.status_code == 200, found.text
+        assert [item["id"] for item in found.json()["items"]] == [entry_id]
+    both = client.get("/api/entries", params={"type": ["game", "audio"], "type_mode": "and"})
+    assert [item["id"] for item in both.json()["items"]] == [entry_id]
+
+
+def test_package_without_types_is_searchable_by_its_type(libraries):
+    client, active, (_, receiver) = libraries
+    active[0] = receiver
+    example = Path(__file__).resolve().parents[2] / "docs/examples/share-package-v1/single-entry.json"
+    manifest = json.loads(example.read_text(encoding="utf-8"))
+    assert "types" not in manifest["entries"][0]
+    archive = BytesIO()
+    with ZipFile(archive, "w", ZIP_DEFLATED) as output:
+        output.writestr("manifest.json", json.dumps(manifest))
+    data = archive.getvalue()
+    preview = client.post(PREVIEW, content=data, headers=BINARY)
+    imported = client.post(IMPORT, params={"preview_sha256": preview.json()["package_sha256"]},
+                           content=data, headers=BINARY)
+    assert imported.status_code == 200, imported.text
+    entry_id = imported.json()["imported"][0]["entry_id"]
+    found = client.get("/api/entries", params={"type": manifest["entries"][0]["type"]})
+    assert [item["id"] for item in found.json()["items"]] == [entry_id]

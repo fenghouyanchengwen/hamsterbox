@@ -8,7 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import EntryModel, EntryTagModel, ResourceModel
+from app.db.models import EntryModel, EntryTagModel, EntryTypeModel, ResourceModel
 from app.db.tag_category_repository import SqliteTagCategoryRepository
 from app.db.tag_repository import SqliteTagRepository
 
@@ -56,6 +56,10 @@ class ShareImportRepository:
             updated_at=now,
         )
         self.session.add(model)
+        self.session.flush()
+        # 旧版分享包没有 types 时只写主体裁；体裁筛选依赖 entry_types，不能漏写。
+        for position, item in enumerate(entry.get("types") or [entry["type"]]):
+            self.session.add(EntryTypeModel(entry_id=model.id, type=item, position=position))
         self.session.flush()
         return model.id
 

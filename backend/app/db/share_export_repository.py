@@ -12,6 +12,7 @@ from app.db.models import (
     AppSettingModel,
     EntryModel,
     EntryTagModel,
+    EntryTypeModel,
     ResourceModel,
     TagCategoryModel,
     TagModel,
@@ -48,6 +49,8 @@ class ExportEntry:
     resources: tuple[ExportResource, ...]
     tags: tuple[ExportTag, ...]
     cover_path: str | None = None
+    # 完整体裁列表，第一项是主体裁 type。
+    types: tuple[str, ...] = ()
 
 
 class ShareExportRepository:
@@ -100,4 +103,13 @@ class ShareExportRepository:
                 for tag, category_name, rating in rows
             ),
             cover_path=entry.cover_path,
+            types=self._types(entry.id, entry.type),
         )
+
+    def _types(self, entry_id: int, primary: str) -> tuple[str, ...]:
+        rows = self.session.scalars(
+            select(EntryTypeModel.type)
+            .where(EntryTypeModel.entry_id == entry_id)
+            .order_by(EntryTypeModel.position, EntryTypeModel.type)
+        ).all()
+        return (primary, *(item for item in rows if item != primary))
