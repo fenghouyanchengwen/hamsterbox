@@ -813,7 +813,8 @@ export async function exportSharePackage(entryIds: number[]): Promise<Blob> {
 /**
  * 预览导入：只读，不写库。
  *
- * tagCategories 形如 `${tag_ref}:${category_id}`，不传则导入到系统「未分类标签」。
+ * tagCategories 形如 `${tag_ref}:${category_id}`，不传时优先复用接收方已有同名标签的分类；
+ * 匹配不到本地标签的新标签才进入系统「未分类标签」。
  * resourceChoices 形如 `${resource_share_id}:${候选 resource_id}`，用于多个同摘要候选时手动选择。
  */
 export async function previewShareImport(

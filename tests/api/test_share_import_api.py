@@ -48,6 +48,136 @@ def entry_with_file(client, title, path):
     return entry_id
 
 
+def export_single_tagged_entry(client, title, category_name, color, tag_name, rating=9):
+    category = client.post("/api/tag-categories", json={"name": category_name, "color": color})
+    assert category.status_code == 201, category.text
+    tag = client.post("/api/tags", json={"category_id": category.json()["id"], "name": tag_name})
+    assert tag.status_code == 201, tag.text
+    entry = client.post("/api/entries", json={"title": title, "type": "book"})
+    assert entry.status_code == 201, entry.text
+    relation = client.put(f"/api/entries/{entry.json()['id']}/tags/{tag.json()['id']}", json={"rating": rating})
+    assert relation.status_code < 300, relation.text
+    exported = client.post("/api/share/export", json={"entry_ids": [entry.json()["id"]]})
+    assert exported.status_code == 200, exported.text
+    return exported.content
+
+
+def test_existing_receiver_tag_is_reused_in_its_local_category(libraries):
+    client, active, (_, receiver) = libraries
+    package = export_single_tagged_entry(client, "已有标签的作品", "内容题材", "#123456", "科幻", 9)
+
+    active[0] = receiver
+    local_category = client.post("/api/tag-categories", json={"name": "我的题材", "color": "#22C55E"}).json()
+    local_tag = client.post(
+        "/api/tags", json={"category_id": local_category["id"], "name": "科幻"},
+    ).json()
+
+    preview = client.post(PREVIEW, content=package, headers=BINARY)
+    assert preview.status_code == 200, preview.text
+    params = {"preview_sha256": preview.json()["package_sha256"]}
+    imported = client.post(IMPORT, params=params, content=package, headers=BINARY)
+    assert imported.status_code == 200, imported.text
+    target_id = imported.json()["imported"][0]["entry_id"]
+
+    with receiver() as session:
+        relation, stored_tag = session.execute(
+            select(EntryTagModel, TagModel).join(TagModel, TagModel.id == EntryTagModel.tag_id)
+            .where(EntryTagModel.entry_id == target_id)
+        ).one()
+        assert relation.rating == 9
+        assert stored_tag.id == local_tag["id"]
+        assert stored_tag.category_id == local_category["id"]
+        assert stored_tag.name == "科幻"
+        assert session.get(TagCategoryModel, local_category["id"]).color == "#22C55E"
+        assert not session.scalars(
+            select(TagCategoryModel).where(TagCategoryModel.system_key == "uncategorized")
+        ).all()
+
+
+def test_receiver_tag_auto_match_is_normalized_case_insensitively(libraries):
+    client, active, (_, receiver) = libraries
+    package = export_single_tagged_entry(client, "大小写匹配的作品", "Franchise", "#123456", "Sci-Fi", 8)
+
+    active[0] = receiver
+    local_category = client.post("/api/tag-categories", json={"name": "Local", "color": "#AABBCC"}).json()
+    local_tag = client.post(
+        "/api/tags", json={"category_id": local_category["id"], "name": "sci-fi"},
+    ).json()
+
+    preview = client.post(PREVIEW, content=package, headers=BINARY)
+    imported = client.post(
+        IMPORT, params={"preview_sha256": preview.json()["package_sha256"]}, content=package, headers=BINARY,
+    )
+    assert imported.status_code == 200, imported.text
+    with receiver() as session:
+        relation, stored_tag = session.execute(
+            select(EntryTagModel, TagModel).join(TagModel, TagModel.id == EntryTagModel.tag_id)
+        ).one()
+        assert relation.rating == 8
+        assert stored_tag.id == local_tag["id"]
+        assert stored_tag.name == "sci-fi"
+        assert stored_tag.category_id == local_category["id"]
+
+
+def test_auto_match_uses_package_category_name_to_choose_between_local_duplicates(libraries):
+    client, active, (_, receiver) = libraries
+    package = export_single_tagged_entry(client, "同名标签消歧作品", "体验", "#101010", "画面", 10)
+
+    active[0] = receiver
+    first_category = client.post("/api/tag-categories", json={"name": "内容", "color": "#AA0000"}).json()
+    client.post("/api/tags", json={"category_id": first_category["id"], "name": "画面"})
+    second_category = client.post("/api/tag-categories", json={"name": "体验", "color": "#00AA00"}).json()
+    chosen_tag = client.post(
+        "/api/tags", json={"category_id": second_category["id"], "name": "画面"},
+    ).json()
+
+    preview = client.post(PREVIEW, content=package, headers=BINARY)
+    imported = client.post(
+        IMPORT, params={"preview_sha256": preview.json()["package_sha256"]}, content=package, headers=BINARY,
+    )
+    assert imported.status_code == 200, imported.text
+    with receiver() as session:
+        target_tag = session.scalar(
+            select(TagModel).join(EntryTagModel, EntryTagModel.tag_id == TagModel.id)
+        )
+        assert target_tag.id == chosen_tag["id"]
+        assert target_tag.category_id == second_category["id"]
+        assert session.get(TagCategoryModel, second_category["id"]).color == "#00AA00"
+
+
+def test_explicit_tag_category_overrides_existing_tag_auto_match(libraries):
+    client, active, (_, receiver) = libraries
+    package = export_single_tagged_entry(client, "手动指定分类的作品", "体验", "#101010", "画面", 10)
+
+    active[0] = receiver
+    existing_category = client.post("/api/tag-categories", json={"name": "体验", "color": "#00AA00"}).json()
+    existing_tag = client.post(
+        "/api/tags", json={"category_id": existing_category["id"], "name": "画面"},
+    ).json()
+    other_category = client.post("/api/tag-categories", json={"name": "另一类", "color": "#AA0000"}).json()
+
+    preview = client.post(PREVIEW, content=package, headers=BINARY)
+    assert preview.status_code == 200, preview.text
+    tag_ref = preview.json()["manifest"]["entries"][0]["tags"][0]["tag_ref"]
+    imported = client.post(
+        IMPORT,
+        params={
+            "preview_sha256": preview.json()["package_sha256"],
+            "tag_category": f"{tag_ref}:{other_category['id']}",
+        },
+        content=package,
+        headers=BINARY,
+    )
+    assert imported.status_code == 200, imported.text
+    with receiver() as session:
+        target_tag = session.scalar(
+            select(TagModel).join(EntryTagModel, EntryTagModel.tag_id == TagModel.id)
+        )
+        assert target_tag.category_id == other_category["id"]
+        assert target_tag.id != existing_tag["id"]
+        assert session.get(TagCategoryModel, existing_category["id"]).color == "#00AA00"
+
+
 def test_export_import_between_libraries_matches_verified_hash_and_is_idempotent(libraries, tmp_path):
     client, active, (sender, receiver) = libraries
     source = tmp_path / "source.txt"

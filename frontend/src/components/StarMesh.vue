@@ -58,6 +58,8 @@ interface HitTarget {
   r: number
   entry?: Entry
   tag?: TagRef
+  /** 外圈条目命中的原点：多标签命中的条目会画在多条原点外圈，记住点的是哪一个 */
+  originId?: number
 }
 
 interface FocusLabel {
@@ -99,6 +101,7 @@ const truncated = ref(false)
 const focusedOriginId = ref<number | null>(null)
 const activeEntry = ref<Entry | null>(null)
 const expandedEntryId = ref<number | null>(null)
+const expandedOriginId = ref<number | null>(null)
 const revealTags = ref<TagRef[]>([])
 const revealLoading = ref(false)
 const revealError = ref('')
@@ -336,6 +339,7 @@ function setFocusedOrigin(next: number | null): void {
 function clearRevealState(): void {
   activeEntry.value = null
   expandedEntryId.value = null
+  expandedOriginId.value = null
   revealTags.value = []
   revealError.value = ''
   revealLoading.value = false
@@ -380,12 +384,13 @@ function reconcileOverviewState(): void {
     return
   }
   if (expandedEntryId.value !== null) {
-    const singleTagOuter =
-      props.selectedTags.length > 0 &&
-      partial !== undefined &&
-      partial.matchedOriginIds.length === 1
-    if (!singleTagOuter || expandedEntryId.value !== active.id) {
+    const outerPartial = props.selectedTags.length > 0 && partial !== undefined
+    const anchorStillValid =
+      expandedOriginId.value === null ||
+      partial?.matchedOriginIds.includes(expandedOriginId.value) === true
+    if (!outerPartial || !anchorStillValid || expandedEntryId.value !== active.id) {
       expandedEntryId.value = null
+      expandedOriginId.value = null
       revealTags.value = []
       revealError.value = ''
       revealLoading.value = false
@@ -511,7 +516,7 @@ function startEntryView(entry: Entry): void {
   void openEntryView(entry)
 }
 
-function handleOverviewEntryClick(entry: Entry): void {
+function handleOverviewEntryClick(entry: Entry, originId: number | null = null): void {
   if (focusedOriginId.value !== null) {
     setFocusedOrigin(null)
   }
@@ -520,14 +525,14 @@ function handleOverviewEntryClick(entry: Entry): void {
     return
   }
   const partial = partials.value.find((item) => item.entry.id === entry.id)
-  const singleTagOuter =
-    props.selectedTags.length > 0 &&
-    partial !== undefined &&
-    partial.matchedOriginIds.length === 1
-  if (singleTagOuter) {
+  // 外圈条目可能是只命中一个原点的「单标签条目」，也可能同时命中多个原点但
+  // 没命中全部原点（仍属于局部条目）。两类都应能原地展开其它标签并进入钻取。
+  const outerPartial = props.selectedTags.length > 0 && partial !== undefined
+  if (outerPartial) {
     clearRevealState()
     activeEntry.value = entry
     expandedEntryId.value = entry.id
+    expandedOriginId.value = originId ?? partial.matchedOriginIds[0] ?? null
     void loadRevealTags(entry)
     return
   }
@@ -1121,6 +1126,7 @@ function drawMesh(nowMs: number): void {
           y: node.proj.sy,
           r: 8,
           entry: node.entry,
+          originId: node.tid,
         })
       }
       continue
@@ -1178,6 +1184,7 @@ function drawMesh(nowMs: number): void {
         y: node.proj.sy,
         r: 18,
         entry: node.entry,
+        originId: node.tid,
       })
     } else {
       hitTargets.push({
@@ -1187,6 +1194,7 @@ function drawMesh(nowMs: number): void {
         y: node.proj.sy,
         r: 8,
         entry: node.entry,
+        originId: node.tid,
       })
     }
   }
@@ -1296,9 +1304,14 @@ function drawMesh(nowMs: number): void {
   const revealLabels: FocusLabel[] = []
   if (expandedEntryId.value !== null && activeEntry.value) {
     const active = activeEntry.value
-    const activeTarget = hitTargets.find(
-      (target) => target.type === 'entry' && target.id === active.id,
-    )
+    const activeTarget =
+      hitTargets.find(
+        (target) =>
+          target.type === 'entry' &&
+          target.id === active.id &&
+          (expandedOriginId.value === null || target.originId === expandedOriginId.value),
+      ) ??
+      hitTargets.find((target) => target.type === 'entry' && target.id === active.id)
     if (activeTarget) {
       paintEntryGlow(ctx, activeTarget.x, activeTarget.y, 6.2, true)
       revealLabels.push({
@@ -1440,7 +1453,7 @@ function onPointerUp(ev: PointerEvent): void {
   } else if (target.type === 'reveal-tag' && target.tag) {
     startTagView(target.tag)
   } else if (target.entry) {
-    handleOverviewEntryClick(target.entry)
+    handleOverviewEntryClick(target.entry, target.originId ?? null)
   }
 }
 

@@ -78,6 +78,8 @@ const starDetailEntry = ref<Entry | null>(null)
 
 /** 列表 / 图标视图，来自设置页的外观选项 */
 const layout = computed(() => appearance.value.entryLayout)
+/** 图标总览：未打开详情、列表栏占满两栏时，固定一行五张展示更大的封面 */
+const isGridOverview = computed(() => layout.value === 'grid' && props.selectedId === null)
 
 function setStarMode(enabled: boolean): void {
   if (enabled) {
@@ -607,6 +609,7 @@ async function submitForm() {
               :entry="starDetailEntry"
               :categories="categories"
               :tag-refs="tagRefs"
+              variant="drawer"
               @close="closeStarDetail"
               @updated="handleStarDetailUpdated"
               @removed="handleStarDetailRemoved"
@@ -636,7 +639,7 @@ async function submitForm() {
         />
 
         <!-- 状态四：有数据。按设置里的条目视图切换列表 / 图标 -->
-        <div v-else class="list" :class="layout">
+        <div v-else class="list" :class="[layout, { 'grid-overview': isGridOverview }]">
           <template v-if="layout === 'grid'">
             <EntryTile
               v-for="entry in entries"
@@ -822,12 +825,41 @@ async function submitForm() {
   padding-bottom: 16px;
 }
 
-/* 图标视图：按封面网格排布，一屏能看到更多条目 */
+/* 图标视图：按封面网格排布；打开详情、列表栏变窄时保持紧凑 */
 .list.grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 10px;
   align-items: start;
+}
+
+/* 未打开详情的图标总览：固定一行五张，封面和文字都放大一些 */
+.list.grid.grid-overview {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.list.grid.grid-overview :deep(.tile) {
+  gap: 9px;
+  padding: 10px;
+  border-radius: calc(var(--radius) + 2px);
+}
+
+.list.grid.grid-overview :deep(.title) {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.list.grid.grid-overview :deep(.type) {
+  left: 8px;
+  bottom: 8px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+
+.list.grid.grid-overview :deep(.initial) {
+  font-size: 44px;
 }
 
 .header-actions {
