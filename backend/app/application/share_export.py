@@ -150,6 +150,7 @@ def snapshot_share_entries(
             cover_files[cover[0]["archive_path"]] = cover[1]
         entries.append({
             "share_id": entry.share_id, "title": entry.title, "type": entry.type,
+            "types": list(entry.types or (entry.type,)),
             "description": entry.description, "review_mode": "original",
             "source_review": entry.review, "share_review": None,
             "created_at": _utc(entry.created_at), "updated_at": _utc(entry.updated_at),

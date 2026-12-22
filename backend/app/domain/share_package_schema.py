@@ -194,6 +194,15 @@ SHARE_PACKAGE_V1_SCHEMA = json.loads(r"""
         "type": {
           "enum": ["game", "book", "video", "audio", "image", "model", "other"]
         },
+        "types": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["game", "book", "video", "audio", "image", "model", "other"]
+          }
+        },
         "description": {
           "type": ["string", "null"],
           "maxLength": 20000

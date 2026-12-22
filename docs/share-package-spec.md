@@ -56,6 +56,7 @@ example.hbox
 | `share_id` | 条目的稳定 UUID 分享标识 |
 | `title` | 条目标题 |
 | `type` | 条目类型：`game`、`book`、`video`、`audio`、`image`、`model` 或 `other` |
+| `types` | 可选，完整体裁列表（去重，1 至 7 项），第一项必须等于 `type`。旧版分享包没有此字段时按只有 `type` 一个体裁处理；不认识此字段的旧版导入器会忽略它，只导入主体裁 |
 | `description` | 描述，可为空 |
 | `review_mode` | `original`、`new` 或 `both`，表示本次选择的评价模式 |
 | `source_review` | 本地原评价快照，可为空；`new` 模式必须为空 |
