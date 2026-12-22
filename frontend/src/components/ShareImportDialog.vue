@@ -12,8 +12,9 @@ import AppDialog from './AppDialog.vue'
  * 按契约分两步：先 /share/import/preview 只读预览，用户确认后再
  * /share/import 并回传预览拿到的 package_sha256（后端据此确认是同一个包）。
  *
- * 标签分类映射暂未做交互：不传 tag_category，后端会把导入的标签放进系统
- * 「未分类标签」，这也是契约允许的默认行为。
+ * 标签分类映射暂未做交互：不传 tag_category 时，后端会优先复用接收方已有
+ * 同名标签及其本地分类（颜色跟随本地分类）；只有匹配不到本地标签的新标签
+ * 才进入系统「未分类标签」。
  */
 const emit = defineEmits<{
   (e: 'close'): void
@@ -190,7 +191,7 @@ async function runImport(): Promise<void> {
       </p>
 
       <p class="faint">
-        导入的标签默认放进系统「未分类标签」，之后可在标签管理里重新归类。
+        已有同名标签会自动复用接收方的本地分类与颜色；新标签先放进系统「未分类标签」，之后可在标签管理里重新归类。
         本机已存在相同条目的会被跳过，不会覆盖本地数据。
       </p>
     </template>

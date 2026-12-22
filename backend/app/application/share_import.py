@@ -77,6 +77,56 @@ def _tag_categories(repository: ShareImportRepository, entries: list[dict], assi
     return targets
 
 
+def _resolved_tag_categories(
+    repository: ShareImportRepository, entries: list[dict], assignments: list[str],
+) -> dict[str, int]:
+    """确定每个包内标签的本地目标分类。
+
+    明确传入的 ``tag_category`` 最优先。没有明确指定时，接收方已有同名标签
+    （规范化名称相同）就沿用那个标签所属的本地分类，这样导入后的标签会
+    直接继承接收方的分类颜色，而不是先落到「未分类标签」。只有找不到
+    已有标签（或有多个同名标签且无法唯一确定）时才留给调用方走未分类兜底。
+    """
+    targets = _tag_categories(repository, entries, assignments)
+    categories = {category.id: category for category in repository.categories.list_all()}
+    tags_by_name: dict[str, list] = {}
+    for tag in repository.tags.list_all():
+        tags_by_name.setdefault(tag.normalized_name, []).append(tag)
+
+    for entry in entries:
+        for tag in entry["tags"]:
+            ref = tag["tag_ref"]
+            if ref in targets:
+                continue
+            candidates = tags_by_name.get(normalize_tag_name(tag["name"]), [])
+            category_ids = {item.category_id for item in candidates if item.category_id in categories}
+            if not category_ids:
+                continue
+
+            chosen = None
+            category_ref = (tag.get("category_ref") or "").strip().casefold()
+            if category_ref:
+                same_named = [
+                    category_id for category_id in category_ids
+                    if categories[category_id].name.strip().casefold() == category_ref
+                ]
+                if len(same_named) == 1:
+                    chosen = same_named[0]
+            if chosen is None:
+                if len(category_ids) == 1:
+                    chosen = next(iter(category_ids))
+                else:
+                    non_uncategorized = [
+                        category_id for category_id in category_ids
+                        if categories[category_id].system_key != "uncategorized"
+                    ]
+                    if len(non_uncategorized) == 1:
+                        chosen = non_uncategorized[0]
+            if chosen is not None:
+                targets[ref] = chosen
+    return targets
+
+
 def _resource_choices(entries: list[dict], choices: list[str]) -> dict[str, int]:
     known = {resource["share_id"] for entry in entries for resource in entry["resources"]}
     selected = {}
@@ -180,7 +230,7 @@ def preview_import(
 ) -> dict:
     package = preview_share_package(data)
     entries = package.manifest["entries"]
-    categories = _tag_categories(repository, entries, assignments)
+    categories = _resolved_tag_categories(repository, entries, assignments)
     selected_files = _resource_choices(entries, choices or [])
     default = repository.categories.find_by_system_key("uncategorized")
     matches = _resource_matches(repository, entries, selected_files)
@@ -289,7 +339,7 @@ def import_package(
     cover_root = covers_dir
     try:
         with repository.transaction():
-            categories = _tag_categories(repository, entries, assignments)
+            categories = _resolved_tag_categories(repository, entries, assignments)
             default = repository.categories.find_by_system_key("uncategorized")
             for entry in selected_entries:
                 share_id = entry["share_id"]
