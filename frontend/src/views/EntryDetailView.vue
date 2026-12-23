@@ -15,7 +15,12 @@ import {
   upsertEntryTag,
 } from '../api/client'
 import { hasBridge, openResource, pickFiles, waitForBridge } from '../bridge'
-import { AVAILABILITY_LABELS, ENTRY_TYPE_OPTIONS, entryTypeLabel } from '../constants/labels'
+import {
+  AVAILABILITY_LABELS,
+  ENTRY_TYPE_OPTIONS,
+  entryTypesLabel,
+  entryTypesOf,
+} from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import RatingScale from '../components/RatingScale.vue'
@@ -101,7 +106,7 @@ const infoMessage = ref('')
 const confirmRemove = ref(false)
 const busy = ref(false)
 
-const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+const typeLabel = computed(() => entryTypesLabel(props.entry))
 const isDrawer = computed(() => props.variant === 'drawer')
 const displayDescription = computed(() => detailRecord.value?.description ?? props.entry.description)
 const displayReview = computed(() => detailRecord.value?.review ?? props.entry.review ?? null)
@@ -154,7 +159,7 @@ async function loadAll() {
 
 const editing = ref(false)
 const editTitle = ref('')
-const editType = ref<EntryType>('other')
+const editTypes = ref<EntryType[]>(['other'])
 const editDescription = ref('')
 const editReview = ref('')
 const editError = ref('')
@@ -162,11 +167,23 @@ const saving = ref(false)
 
 function startEdit() {
   editTitle.value = props.entry.title
-  editType.value = props.entry.type
+  editTypes.value = entryTypesOf(props.entry)
   editDescription.value = displayDescription.value ?? ''
   editReview.value = displayReview.value ?? ''
   editError.value = ''
   editing.value = true
+}
+
+/** 体裁复选：至少保留一个 */
+function toggleEditType(type: EntryType): void {
+  if (editTypes.value.includes(type)) {
+    if (editTypes.value.length === 1) {
+      return
+    }
+    editTypes.value = editTypes.value.filter((item) => item !== type)
+  } else {
+    editTypes.value = [...editTypes.value, type]
+  }
 }
 
 function cancelEdit() {
@@ -199,11 +216,9 @@ async function saveEdit() {
     const payload: EntryUpdatePayload = {
       title,
       description: editDescription.value.trim() || null,
-    }
-    // 当前编辑表单仍只有单选主类型：只有用户真的改了类型才发送 type，
-    // 否则后端会把完整的 types 收窄成 [type]，悄悄丢掉第二体裁。
-    if (editType.value !== props.entry.type) {
-      payload.type = editType.value
+      // 多体裁：第一项是主类型；后端会保证 types[0] === type
+      type: editTypes.value[0],
+      types: editTypes.value,
     }
     // 星图浮层保持旧行为，不改它没有展示的字段
     if (!isDrawer.value) {
@@ -579,14 +594,22 @@ watch(
           标题
           <input v-model="editTitle" class="field" />
         </label>
-        <label class="field-label">
-          类型
-          <select v-model="editType" class="field">
-            <option v-for="option in ENTRY_TYPE_OPTIONS" :key="option.value" :value="option.value">
+        <div class="field-label">
+          <span>类型（可多选）</span>
+          <div class="type-picker" role="group" aria-label="条目类型（可多选）">
+            <button
+              v-for="option in ENTRY_TYPE_OPTIONS"
+              :key="option.value"
+              class="type-chip"
+              :class="{ active: editTypes.includes(option.value) }"
+              type="button"
+              :aria-pressed="editTypes.includes(option.value)"
+              @click="toggleEditType(option.value)"
+            >
               {{ option.label }}
-            </option>
-          </select>
-        </label>
+            </button>
+          </div>
+        </div>
         <label class="field-label">
           简介
           <textarea v-model="editDescription" class="field" rows="3" />
@@ -1087,6 +1110,33 @@ watch(
   gap: 4px;
   color: var(--text-dim);
   font-size: 12px;
+}
+
+/* 类型复选：与筛选栏的类型胶囊同款外观 */
+.type-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.type-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.type-chip:hover {
+  border-color: var(--border-strong);
+}
+
+.type-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .form-error {

@@ -143,12 +143,20 @@ def _resource_choices(entries: list[dict], choices: list[str]) -> dict[str, int]
     return selected
 
 
-def _ratings(entry: dict, categories: dict[str, int], default_category: int | None) -> tuple[dict, list[str]]:
+def _ratings(
+    entry: dict,
+    categories: dict[str, int],
+    default_category: int | None,
+    allowed_refs: set[str] | None = None,
+) -> tuple[dict, list[str]]:
     names = {tag["tag_ref"]: tag["name"].strip() for tag in entry["tags"]}
     ratings = {}
     conflicts = set()
     for relation in entry["entry_tags"]:
         ref = relation["tag_ref"]
+        # 多粒度导入：只保留用户勾选的标签（allowed_refs 为 None 表示全部）。
+        if allowed_refs is not None and ref not in allowed_refs:
+            continue
         name = names[ref]
         category = categories.get(ref, default_category)
         key = (category, normalize_tag_name(name))
@@ -156,6 +164,47 @@ def _ratings(entry: dict, categories: dict[str, int], default_category: int | No
             conflicts.add(name)
         ratings[key] = (name, relation["rating"])
     return ratings, sorted(conflicts)
+
+
+def _entry_scoped(entries: list[dict], pairs: list[str], *, kind: str) -> dict[str, set[str]]:
+    """解析 ``<entry_share_id>:<值>`` 形式的选择参数，按条目的 share_id 归组。
+
+    ``kind`` 为 ``field`` 时值只能是 description / review；
+    为 ``tag`` 时值是该条目的 tag_ref。未知条目、未知标签或重复都会报 422。
+    """
+    known_entries = {entry["share_id"]: entry for entry in entries}
+    grouped: dict[str, set[str]] = {}
+    for item in pairs:
+        entry_part, _, value = item.partition(":")
+        try:
+            share_id = str(UUID(entry_part))
+        except ValueError as exc:
+            raise ShareImportSelectionError("选择参数格式无效") from exc
+        entry = known_entries.get(share_id)
+        if entry is None:
+            raise ShareImportSelectionError("选择参数指向的条目不属于当前分享包")
+        if kind == "field":
+            if value not in ("description", "review"):
+                raise ShareImportSelectionError("可选的属性只有 description 与 review")
+        else:
+            tag_refs = {tag["tag_ref"] for tag in entry["tags"]}
+            if value not in tag_refs:
+                raise ShareImportSelectionError("所选标签不属于该条目")
+        bucket = grouped.setdefault(share_id, set())
+        if value in bucket:
+            raise ShareImportSelectionError("选择参数重复")
+        bucket.add(value)
+    return grouped
+
+
+def _combine_review(review: str | None, note: str | None) -> str | None:
+    """把寄语合并进评价：已有评价时另起一段追加，没有评价时直接用寄语。"""
+    note = (note or "").strip()
+    if not note:
+        return review
+    if review:
+        return f"{review}\n\n{note}"
+    return note
 
 
 def _verified_candidates(repository: ShareImportRepository, digest: str) -> tuple[VerifiedFile, ...]:
@@ -245,6 +294,7 @@ def preview_import(
                 "status": "conflict" if repository.has_entry(entry["share_id"]) else "new",
                 "cover_status": package.cover_status(entry),
                 "tag_conflicts": _ratings(entry, categories, default.id if default else None)[1],
+                "share_note": entry.get("share_note"),
                 "resources": [item.to_response() for item in matches[entry["share_id"]]],
             }
             for entry in entries
@@ -320,7 +370,20 @@ def import_package(
     assignments: list[str],
     choices: list[str] | None = None,
     covers_dir: Path | None = None,
+    *,
+    partial: bool = False,
+    include_fields: list[str] | None = None,
+    include_tags: list[str] | None = None,
+    merge_notes: list[UUID] | None = None,
 ) -> dict:
+    """执行导入。
+
+    ``partial=False``（默认）时整条导入，保持原有行为。
+    ``partial=True`` 时按选择导入：
+    - ``include_fields``：``<entry_share_id>:description`` / ``:review``，未列出则不导入该字段；
+    - ``include_tags``：``<entry_share_id>:<tag_ref>``，只导入列出的标签及其评分；
+    - ``merge_notes``：列出的条目把分享包里的 ``share_note``（寄语）合并进评价。
+    """
     if sha256(data).hexdigest() != preview_sha256:
         raise ShareImportConflictError("分享包在预览后发生变化，请重新预览")
     package = preview_share_package(data)
@@ -328,6 +391,13 @@ def import_package(
     selected_ids = {str(item) for item in selected}
     if len(selected_ids) != len(selected) or selected_ids - {entry["share_id"] for entry in entries}:
         raise ShareImportSelectionError("所选条目重复或不属于当前分享包")
+
+    field_map = _entry_scoped(entries, include_fields or [], kind="field") if partial else {}
+    tag_map = _entry_scoped(entries, include_tags or [], kind="tag") if partial else {}
+    merge_ids = {str(item) for item in (merge_notes or [])}
+    if merge_ids - {entry["share_id"] for entry in entries}:
+        raise ShareImportSelectionError("合并寄语的条目不属于当前分享包")
+
     selected_entries = [entry for entry in entries if not selected_ids or entry["share_id"] in selected_ids]
     selected_files = _resource_choices(entries, choices or [])
     pending = [entry for entry in selected_entries if not repository.has_entry(entry["share_id"])]
@@ -346,9 +416,25 @@ def import_package(
                 if repository.has_entry(share_id):
                     skipped.append(share_id)
                     continue
-                ratings, conflicts = _ratings(entry, categories, default.id if default else None)
+                ratings, conflicts = _ratings(
+                    entry,
+                    categories,
+                    default.id if default else None,
+                    allowed_refs=tag_map.get(share_id, set()) if partial else None,
+                )
                 if conflicts:
                     raise ShareImportConflictError("同一条目存在指向同一分类且评分不同的同名标签，请重新选择分类")
+                if partial:
+                    allowed = field_map.get(share_id, set())
+                    description = entry["description"] if "description" in allowed else None
+                    review: str | None = (
+                        (entry["share_review"] or entry["source_review"]) if "review" in allowed else None
+                    )
+                else:
+                    description = entry["description"]
+                    review = entry["share_review"] or entry["source_review"]
+                if share_id in merge_ids:
+                    review = _combine_review(review, entry.get("share_note"))
                 cover_status, cover_path = package.cover_status(entry), None
                 if cover_status == "valid":
                     archive_path = entry["cover"]["archive_path"]
@@ -361,7 +447,9 @@ def import_package(
                     except OSError:
                         # 封面保存失败不影响其余元数据导入。
                         cover_status = "save_failed"
-                entry_id = repository.create_entry(entry, now, cover_path)
+                entry_id = repository.create_entry(
+                    entry, now, cover_path, description=description, review=review,
+                )
                 for (category_id, _), (name, rating) in ratings.items():
                     if category_id is None:
                         if default is None:

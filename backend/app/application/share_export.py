@@ -125,13 +125,19 @@ def snapshot_share_entries(
     entry_ids: list[int],
     include_covers: bool = True,
     cover_files: dict[str, bytes] | None = None,
+    share_notes: dict[int, str] | None = None,
 ) -> list[dict]:
-    """生成条目快照；传入 cover_files 时按包内路径收集封面内容，供打包使用。"""
+    """生成条目快照；传入 cover_files 时按包内路径收集封面内容，供打包使用。
+
+    ``share_notes`` 是"导出时为条目写的寄语"，按条目主键索引；
+    只随分享包发送，不写入既有条目的本地评价。
+    """
     if not entry_ids or any(type(item) is not int or item <= 0 for item in entry_ids):
         raise ShareExportError("请选择至少一个有效条目")
     if len(set(entry_ids)) != len(entry_ids):
         raise ShareExportError("所选条目不能重复")
 
+    notes = share_notes or {}
     snapshots = [repository.get(entry_id) for entry_id in entry_ids]
     if any(entry is None for entry in snapshots):
         raise ShareExportError("所选条目不存在或不是正式条目")
@@ -148,11 +154,14 @@ def snapshot_share_entries(
         cover = read_cover(entry.cover_path) if include_covers else None
         if cover is not None and cover_files is not None:
             cover_files[cover[0]["archive_path"]] = cover[1]
+        raw_note = notes.get(entry.entry_id)
+        note = raw_note.strip() if isinstance(raw_note, str) else ""
         entries.append({
             "share_id": entry.share_id, "title": entry.title, "type": entry.type,
             "types": list(entry.types or (entry.type,)),
             "description": entry.description, "review_mode": "original",
             "source_review": entry.review, "share_review": None,
+            "share_note": note or None,
             "created_at": _utc(entry.created_at), "updated_at": _utc(entry.updated_at),
             "resources": [_resource_snapshot(resource) for resource in entry.resources],
             "tags": tags, "entry_tags": relationships,
@@ -209,8 +218,11 @@ def pack_share_manifest(manifest: dict, cover_files: dict[str, bytes] | None = N
 
 def export_share_package(repository: ShareExportRepository, entry_ids: list[int],
                          source_library_id: str | None = None, app_version: str = "0.3.0",
-                         include_covers: bool = True) -> bytes:
+                         include_covers: bool = True,
+                         share_notes: dict[int, str] | None = None) -> bytes:
     cover_files: dict[str, bytes] = {}
-    entries = snapshot_share_entries(repository, entry_ids, include_covers, cover_files)
+    entries = snapshot_share_entries(
+        repository, entry_ids, include_covers, cover_files, share_notes=share_notes,
+    )
     library_id = source_library_id if source_library_id is not None else repository.get_or_create_library_id()
     return pack_share_manifest(create_share_manifest(entries, library_id, app_version), cover_files)

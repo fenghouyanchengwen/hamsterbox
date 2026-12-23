@@ -218,6 +218,10 @@ SHARE_PACKAGE_V1_SCHEMA = json.loads(r"""
           "type": ["string", "null"],
           "maxLength": 10000
         },
+        "share_note": {
+          "type": ["string", "null"],
+          "maxLength": 2000
+        },
         "created_at": {
           "type": "string",
           "format": "date-time",

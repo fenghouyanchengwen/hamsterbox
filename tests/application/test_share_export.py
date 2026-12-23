@@ -97,12 +97,15 @@ def test_invalid_source_library_id_is_rejected(sample):
         export_share_package(ShareExportRepository(session), [first.id], "invalid")
 
 
-def test_temporary_entries_are_not_exported_by_this_prototype(sample):
+def test_temporary_entries_are_exportable(sample):
+    """仅用于分享的临时条目必须能导出（它们不出现在列表，但分享时要用）。"""
     session, first, *_ = sample
     first.lifecycle_state = "temporary"
     session.commit()
-    with pytest.raises(ShareExportError, match="正式条目"):
-        export_share_package(ShareExportRepository(session), [first.id], str(uuid4()))
+    data = export_share_package(ShareExportRepository(session), [first.id], str(uuid4()))
+    assert b"manifest.json" in data
+    entries = snapshot_share_entries(ShareExportRepository(session), [first.id])
+    assert entries[0]["title"] == first.title
 
 
 def test_invalid_resource_name_does_not_leak_path(sample):

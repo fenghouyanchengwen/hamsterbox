@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-import { entryTypeLabel } from '../constants/labels'
+import { entryTypesLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
 import { entryCoverGradient, entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
 import { formatDate } from '../utils/format'
@@ -38,7 +38,7 @@ const coverStyle = computed(() => ({
 
 const coverInitial = computed(() => props.entry.title.slice(0, 1))
 
-const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+const typeLabel = computed(() => entryTypesLabel(props.entry))
 
 /**
  * 封面图加载失败时回退到首字渐变占位。

@@ -47,9 +47,12 @@
 |---|---|---|---|
 | GET | `/api/entries` | 列表、检索、筛选与分页 | 成员二、四 |
 | POST | `/api/entries` | 新建条目 | 成员二 |
+| POST | `/api/entries/temporary` | 新建"仅用于分享"的临时条目（不出现在列表与检索） | 成员六、二 |
 | GET | `/api/entries/{entry_id}` | 条目详情 | 成员二 |
 | PATCH | `/api/entries/{entry_id}` | 编辑标题、类型、简介、封面和整体评价 | 成员二 |
 | DELETE | `/api/entries/{entry_id}` | 移出库，不删除磁盘文件 | 成员二 |
+| POST | `/api/entries/{entry_id}/promote` | 把临时条目保存为正式库条目（可选带 `review`） | 成员六、二 |
+| DELETE | `/api/entries/{entry_id}/temporary` | 丢弃临时条目（正式条目会被拒绝） | 成员六、二 |
 | GET | `/api/entries/{entry_id}/cover` | 读取软件内托管封面图片二进制（支持 `ETag`/`304`） | 成员二 |
 | PUT | `/api/entries/{entry_id}/cover` | 上传图片字节并托管存储为条目封面（PNG/JPEG/WebP，≤ 5 MiB） | 成员二 |
 | DELETE | `/api/entries/{entry_id}/cover` | 移除条目封面并自动清理无引用托管文件 | 成员二 |
@@ -170,11 +173,25 @@
 ```json
 {
   "entry_ids": [1, 2, 3],
-  "include_covers": true
+  "include_covers": true,
+  "share_notes": {"1": "写给对方的寄语（可选，≤2000 字）"}
 }
 ```
 
-导入分两步：`preview` 返回条目、冲突与缺失资源，用户确认后再调用 `import`。导入不写入数据库，直到用户确认。
+`share_notes` 按条目主键给出寄语，只随分享包发送（字段 `share_note`），不修改本地评价；`/api/share/export/preview` 同样接受。
+
+导入分两步：`preview` 返回条目、冲突与缺失资源（每条带 `share_note`），用户确认后再调用 `import`。导入不写入数据库，直到用户确认。
+`POST /api/share/import` 的可选参数（多粒度导入）：
+
+| 参数 | 说明 |
+|---|---|
+| `entry_share_id`（可重复） | 勾选要导入的条目；不传表示全部 |
+| `tag_category`（可重复） | 标签→目标分类，`<tag_ref>:<category_id>` |
+| `resource_choice`（可重复） | 资源候选，`<resource_share_id>:<resource_id>` |
+| `partial` | `true` 时按属性选择导入；默认 `false` 整条导入 |
+| `include_field`（可重复） | `<entry_share_id>:description` / `:review`；`partial` 下未列出则不导入该字段 |
+| `include_tag`（可重复） | `<entry_share_id>:<tag_ref>`；`partial` 下未列出则不导入该标签 |
+| `merge_note`（可重复） | 这些条目的 `share_note` 合并进评价（已有评价则另起一段追加） |
 
 分享包格式以 `docs/share-package-spec.md` 为准。
 

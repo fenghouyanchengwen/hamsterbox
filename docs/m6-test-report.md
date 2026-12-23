@@ -535,3 +535,72 @@ backend\.venv\Scripts\python.exe desktop\launcher.py
 | `vite build` | JS 179.07 kB（gzip 63.59 kB），CSS 41.59 kB（gzip 7.18 kB） |
 | 应用级截图（临时库 4 条：科幻 9 / 3 / 7 / 未评） | 展开后：标签行占满整行、显示「评分不限」、双滑块在两端；拖动下限到 5 后：文本变「评分 ≥ 5」，列表从 3 条（已按标签筛过）减为 2 条（空洞骑士 7、星际穿越 9），`total` 同步为 2 |
 
+## 十二、多体裁、异步搜索、导入多粒度与导出预览（2026-12-22）
+
+### 已完成（对应接口已就绪）
+
+| 项 | 实现 |
+|---|---|
+| 新建/编辑条目类型多选 | 后端 `EntryCreate` / `EntryUpdate` / `EntryRead` 已支持 `types` 数组。前端 `EntryCreatePayload` / `EntryUpdatePayload` 增加 `types`；`constants/labels.ts` 新增 `entryTypesOf()` / `entryTypesLabel()`；新建表单与详情编辑表单把单选 `<select>` 换成复选胶囊（至少保留一个，首个勾选为主类型 `type`）；列表卡片、瓦片、详情头部显示全部类型（「书籍 / 影视」） |
+| 搜索栏异步输入 | 去掉输入即搜索的 250ms 防抖：输入只更新 `keyword`，按 **回车** 或点新增的 **搜索** 按钮才写入 `appliedKeyword` 触发检索并记入搜索历史；`pickHistory` 仍会同步两者 |
+| 导出预览展示属性 + 附带封面 | `/share/export/preview` 已返回每条快照的 `type/types/description/source_review/tags(含评分)/resources/cover`，导出框改为可展开预览这些字段（按 `docs/share-export-prototype.md` 的"保存前展示标题、简介、评价、标签与文件名"）；新增「附带封面」开关，传给后端已有的 `include_covers` |
+| 导入：条目级多选 | 预览里每个可导入条目（`status === 'new'`）前加复选框，默认全选，可全不选；提交 `/share/import` 时把选中的 `entry_share_id` 传给后端（后端已支持）；未选任何条目时禁用导入按钮 |
+| 导入：展开预览属性 | 点条目展开，展示 manifest 中的类型、简介、评价（按 `review_mode` 区分原评价 / 分享评价）、标签（含分类与评分）、资源与本机匹配状态、封面状态 |
+
+### 缺少接口、按要求保持现状的部分
+
+以下三项后端**没有对应 HTTP 接口**（已核对全部路由与 `backend/app/api/README.md`），本轮未改后端，界面也没有做假开关：
+
+1. **导出时的"仅作分享说明的评价"**：`POST /share/export` 与 `/export/preview` 的请求体只有 `entry_ids` 与 `include_covers`；`snapshot_share_entries` 固定写 `review_mode: "original"`、`share_review: None`。分享包规范 §3.2 已定义 `review_mode`（original/new/both）与 `share_review`，导入端也按 `share_review or source_review` 取值——**只差导出端点接收这些参数**。建议后端增加例如
+   `POST /share/export { entry_ids, include_covers, share_reviews: { [entry_id]: text }, review_mode }`，
+   前端导出框即可加"分享评价"输入框。
+2. **导出时新建临时条目 + 分享后转正**：`EntryService.create_temporary_entry / promote_temporary_entry / discard_temporary_entry` 三个方法存在，但 `backend/app/api/entries.py` 没有对应路由。需要例如 `POST /api/entries/temporary`、`POST /api/entries/{id}/promote`、`DELETE /api/entries/{id}`（仅临时条目）等；有了以后导出框可加"新建分享用条目"（标签/简介/评价可编辑、不绑文件）与导出完成后的"保存为库中条目 / 丢弃"。
+3. **导入属性级多粒度**：`/share/import` 只有 `entry_share_id`、`tag_category`（标签→目标分类）、`resource_choice`（资源候选）三个参数，无法"只导入部分标签"或"跳过简介/评价"；标签按字符串与库中同名合并、复用本地分类/颜色这部分后端已实现。若要做属性级勾选，需要后端在 `/share/import` 增加类似 `include_fields` / `selected_tag_refs` 的参数；在此之前属性区是只读预览，整条导入。
+
+### 验证
+
+| 检查 | 结果 |
+|---|---|
+| `vue-tsc --noEmit` | 0 错误 |
+| `vite build` | JS 192.40 kB（gzip 67.61 kB），CSS 52.39 kB（gzip 8.88 kB） |
+| SSR 断言 | 5 项全通过：列表页有「搜索」按钮、详情页显示「书籍 / 影视」、导出框有「附带封面」并按多体裁显示类型、导入框可渲染 |
+| 应用截图 | 新建表单：类型变为多选胶囊（首个勾选为主类型），搜索输入框右侧为「搜索」按钮 |
+
+## 十三、临时条目、寄语与多粒度导入（2026-12-23）
+
+组长授权本轮可全权修改后端，之前列在第十二节"缺少接口"的三项全部补齐，并新增"寄语"能力。
+
+### 后端改动
+
+| 文件 | 改动 |
+|---|---|
+| `api/entries.py` | 新增 `POST /api/entries/temporary`（建仅分享条目）、`POST /api/entries/{id}/promote`（转正，可选带 `review`）、`DELETE /api/entries/{id}/temporary`（丢弃，正式条目会被 400 拒绝） |
+| `db/share_export_repository.py` | `ExportEntry` 增加 `entry_id`；`get()` 允许导出 `temporary` 条目（此前只允许 `library`，导致仅分享条目无法导出） |
+| `domain/share_package_schema.py`、`docs/share-package-v1.schema.json` | 条目新增可选字段 `share_note`（string / null，最长 2000）；发布 schema 与运行时 schema 保持逐字一致（有测试断言） |
+| `application/share_export.py`、`api/share.py` | 导出/预览请求体新增 `share_notes: {entry_id: text}`；校验：条目必须在导出范围内、每条 ≤ 2000 字符；简介与评价仍按原方案导出（`review_mode: original`） |
+| `api/share.py`、`application/share_import.py`、`db/share_import_repository.py` | `/share/import` 新增 `partial`、`include_field`（`<entry_share_id>:description` / `:review`）、`include_tag`（`<entry_share_id>:<tag_ref>`）、`merge_note`（合并寄语的条目 share_id）。`partial=true` 时只导入列出的字段与标签，未列出的不入库；`merge_note` 的条目把寄语并入评价（已有评价则另起一段追加）。默认 `partial=false` 保持整条导入不变 |
+| 测试 | 原 `test_temporary_entries_are_not_exported_by_this_prototype` 改为 `test_temporary_entries_are_exportable`（行为已按新需求变更） |
+
+### 前端改动
+
+| 项 | 说明 |
+|---|---|
+| 导出 · 寄语 | 导出条目行新增「寄语」按钮，展开 `textarea`（≤2000 字，带计数）；预览列表显示寄语；随导出与预览请求传给后端 |
+| 导出 · 新建仅分享条目 | 「＋ 新建仅分享条目」表单：标题、类型多选、简介、标签勾选、寄语；创建后加入待导出列表并打上「仅分享」标记；不绑定文件 |
+| 分享后处置 | 导出成功后出现「保存到库 / 丢弃」（单个与全部）；关闭对话框时未处置的临时条目会被丢弃 |
+| 导入 · 多粒度 | 条目复选框决定是否导入；展开后：`全选属性` 主开关、简介复选框、评价复选框、标签逐个点击勾选（取消后划线变灰）、寄语行与「合并寄语到评价」复选框；条目名称后显示寄语 |
+| 导入 · 提交参数 | `commitShareImport` 增加 `selection` 参数，传 `partial=true` 与 `include_field` / `include_tag` / `merge_note` |
+| 图标视图标题规范化 | `EntryTile` 的 `.title` 固定两行高度（`height: 2.8em` + 2 行截断 + 省略号），短标题不再让卡片变矮，网格高矮一致 |
+
+### 验证
+
+| 检查 | 结果 |
+|---|---|
+| 后端端到端探测（双临时库） | **29/29**：发送端 17 项（临时条目 201/lifecycle/列表隐藏/挂标签、预览与 manifest 带 `share_note`、多体裁导出、寄语 2000 上限与越界条目 422、转正、正式条目不可丢弃、丢弃后 404）；接收端 12 项（预览带寄语、部分导入只导勾选标签、寄语合并进评价、空属性导入、重复导入 conflict） |
+| 分享/条目/应用层后端测试 | `tests/api/test_share_*`、`tests/application/test_share_*`、`tests/api/test_entries.py` 等 **90 passed** |
+| 全量回归（排除本机缺 Pillow/ebooklib 无法收集的 adapters / mcp 测试） | 276 passed，1 failed（`test_resources.py::test_resource_delete_preview_and_recycle_bin_http_flow`，PDF 类型识别期望 `book` 得到 `other`，与本轮改动无关，属本机环境缺可选依赖） |
+| `vue-tsc --noEmit` | 0 错误 |
+| `vite build` | JS 202.12 kB（gzip 70.39 kB），CSS 55.33 kB（gzip 9.28 kB） |
+| SSR 断言 | 6/6：导出框含寄语按钮 / 新建仅分享条目 / 附带封面 / 多体裁类型，导入框与瓦片可渲染 |
+| 应用截图 | 图标视图 5 个长短标题条目卡片高度一致；导出对话框显示寄语编辑、新建仅分享条目入口、附带封面 |
+
