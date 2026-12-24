@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 
 from app.adapters.cover_store import MAX_COVER_BYTES
 from app.api.dependencies import get_entry_service
@@ -37,6 +38,53 @@ def create_entry(
     service: EntryService = Depends(get_entry_service),
 ) -> EntryRead:
     return service.create_entry(payload)
+
+
+class EntryPromoteRequest(BaseModel):
+    """临时条目转正时可选带入评价；不传则保留临时条目原有评价。"""
+
+    review: str | None = Field(default=None, max_length=10_000)
+
+
+@router.post("/temporary", response_model=EntryRead, status_code=201)
+def create_temporary_entry(
+    payload: EntryCreate,
+    service: EntryService = Depends(get_entry_service),
+) -> EntryRead:
+    """新建"仅用于分享"的临时条目：不出现在列表与检索里。"""
+    return service.create_temporary_entry(payload)
+
+
+@router.post("/{entry_id}/promote", response_model=EntryRead)
+def promote_temporary_entry(
+    entry_id: int,
+    payload: EntryPromoteRequest | None = Body(default=None),
+    service: EntryService = Depends(get_entry_service),
+) -> EntryRead | JSONResponse:
+    """分享完成后把临时条目保存为正式库条目。"""
+    try:
+        if payload is not None and "review" in payload.model_fields_set:
+            return service.promote_temporary_entry(entry_id, review=payload.review)
+        return service.promote_temporary_entry(entry_id)
+    except CodedApplicationError:
+        raise
+    except NotFoundError:
+        return not_found_response(entry_id)
+
+
+@router.delete("/{entry_id}/temporary", status_code=204, response_model=None)
+def discard_temporary_entry(
+    entry_id: int,
+    service: EntryService = Depends(get_entry_service),
+) -> Response:
+    """丢弃临时条目；正式条目不可通过该接口删除。"""
+    try:
+        service.discard_temporary_entry(entry_id)
+    except CodedApplicationError:
+        raise
+    except NotFoundError:
+        return not_found_response(entry_id)
+    return Response(status_code=204)
 
 
 @router.get("/{entry_id}", response_model=EntryDetail)

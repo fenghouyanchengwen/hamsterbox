@@ -61,6 +61,7 @@ example.hbox
 | `review_mode` | `original`、`new` 或 `both`，表示本次选择的评价模式 |
 | `source_review` | 本地原评价快照，可为空；`new` 模式必须为空 |
 | `share_review` | 本次新写的分享评价，可为空；`original` 模式必须为空 |
+| `share_note` | 可选，导出时为条目写的寄语（最长 2000 字符）；只随分享包发送，不修改本地评价。导入时在条目名称后显示，可选合并进评价 |
 | `created_at`、`updated_at` | UTC ISO 8601 时间 |
 | `resources` | 资源元数据数组，不携带原始资源文件 |
 | `tags` | 本包涉及的标签定义 |

@@ -27,6 +27,8 @@ const emit = defineEmits<{
   (e: 'clear-history'): void
   (e: 'remove-tag', tagId: number): void
   (e: 'update:tag-range', tagId: number, range: TagRatingRange): void
+  /** 按回车或点「搜索」时才真正发起检索（输入过程中不发请求） */
+  (e: 'search'): void
 }>()
 
 const RATING_OPTIONS = [6, 8, 9]
@@ -92,13 +94,17 @@ function toggleType(type: EntryType) {
 <template>
   <div class="filter-bar">
     <div class="search-wrap">
-      <input
-        class="field search"
-        type="search"
-        placeholder="搜索标题或简介"
-        :value="keyword"
-        @input="handleKeyword"
-      />
+      <div class="search-row">
+        <input
+          class="field search"
+          type="search"
+          placeholder="搜索标题或简介（回车或点搜索）"
+          :value="keyword"
+          @input="handleKeyword"
+          @keydown.enter.prevent="emit('search')"
+        />
+        <button class="btn search-btn" type="button" @click="emit('search')">搜索</button>
+      </div>
 
       <ul v-if="showHistory" class="history">
         <li v-for="item in history" :key="item">
@@ -194,6 +200,15 @@ function toggleType(type: EntryType) {
   position: relative;
   flex: 1;
   min-width: 250px;
+}
+
+.search-row {
+  display: flex;
+  gap: 6px;
+}
+
+.search-btn {
+  flex: none;
 }
 
 .search {

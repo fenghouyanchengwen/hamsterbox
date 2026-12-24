@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-import { entryTypeLabel } from '../constants/labels'
+import { entryTypesLabel } from '../constants/labels'
 import type { Entry } from '../types/api'
 import { entryCoverGradient, entryCoverUrl, markCoverMissing, shouldLoadCover } from '../utils/cover'
 
@@ -31,7 +31,7 @@ const coverStyle = computed(() => ({
 }))
 
 const initial = computed(() => props.entry.title.slice(0, 1))
-const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+const typeLabel = computed(() => entryTypesLabel(props.entry))
 
 /** 封面图加载失败时回退首字渐变；列表项没有 has_cover 时先尝试再回退 */
 const coverError = ref(false)
@@ -166,10 +166,13 @@ function onCoverError(): void {
 .title {
   font-size: 12.5px;
   color: var(--text);
+  /* 名称统一占两行高度：短标题不缩短卡片、长标题在第 2 行省略，网格严整 */
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   line-height: 1.4;
+  height: 2.8em;
+  word-break: break-word;
 }
 </style>

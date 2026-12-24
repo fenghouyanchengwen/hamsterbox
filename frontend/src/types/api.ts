@@ -61,7 +61,14 @@ export interface Entry {
   /** 跨设备分享标识，UUID。分享包用它识别"同一条目" */
   share_id: string
   title: string
+  /** 主类型（= types 的第一项） */
   type: EntryType
+  /**
+   * 全部体裁（多体裁，去重，1–7 项）。
+   * 后端 `EntryRead` 总是返回；列表接口的 `EntryListItem` 也带该字段。
+   * 旧数据 / 测试桩可能没有，因此可选，使用时回退到 [type]。
+   */
+  types?: EntryType[]
   description: string | null
   /** 条目整体评价，最多 10000 字符；通过 PATCH /api/entries/{id} 的 review 更新 */
   review: string | null
@@ -261,7 +268,10 @@ export interface EntryListParams {  q?: string
 
 export interface EntryCreatePayload {
   title: string
+  /** 主类型；多体裁时等于 types 的第一项 */
   type: EntryType
+  /** 全部体裁；后端会去重并保证第一项是 type */
+  types?: EntryType[]
   description?: string | null
   cover_path?: string | null
 }
@@ -269,6 +279,7 @@ export interface EntryCreatePayload {
 export interface EntryUpdatePayload {
   title?: string
   type?: EntryType
+  types?: EntryType[]
   description?: string | null
   review?: string | null
   cover_path?: string | null
@@ -319,14 +330,48 @@ export interface VersionResponse {
 /* 分享包（/api/share/*）                                              */
 /* ------------------------------------------------------------------ */
 
+/** 分享包内单个条目的结构（manifest.entries[i]） */
+export interface ShareManifestTag {
+  tag_ref: string
+  name: string
+  category_ref?: string
+}
+
+export interface ShareManifestEntryTag {
+  tag_ref: string
+  rating: number | null
+}
+
+export interface ShareManifestEntry {
+  share_id: string
+  title: string
+  type?: string
+  types?: string[]
+  description?: string | null
+  /** original 原评价 / new 新评价 / both 两者都带（规范 §3.2） */
+  review_mode?: string
+  source_review?: string | null
+  share_review?: string | null
+  /** 导出时为条目写的寄语；只随分享包发送，不修改本地评价 */
+  share_note?: string | null
+  tags?: ShareManifestTag[]
+  entry_tags?: ShareManifestEntryTag[]
+  resources?: { share_id: string; file_name: string }[]
+  cover?: ShareCover | null
+}
+
 /** 导出预览里的单个条目快照 */
 export interface ShareExportSnapshot {
   share_id: string
   title: string
   type: string
+  types?: string[]
   description: string | null
+  review_mode?: string
   source_review: string | null
   share_review: string | null
+  /** 导出时填写的寄语（没有则为 null） */
+  share_note?: string | null
   tags: { tag_ref: string; name: string; category_ref?: string; rating: number | null }[]
   resources: { share_id: string; file_name: string }[]
   /** 包内封面描述；本机没有可用封面（缺失、超过 5 MiB、非 PNG/JPEG/WebP）或不带封面导出时为 null */
@@ -345,6 +390,8 @@ export interface ShareCover {
 export interface ShareExportRequest {
   entry_ids: number[]
   include_covers?: boolean
+  /** 按条目主键（字符串形式）给出寄语；只随包发送，不改本地数据 */
+  share_notes?: Record<string, string>
 }
 
 /** 预览阶段封面状态：none 无封面 / valid 校验通过，导入时保存 / invalid 缺失或校验失败，导入时不带封面 */
@@ -380,6 +427,22 @@ export interface ShareImportEntryState {
   cover_status: ShareCoverStatus
   resources: ShareResourceMatch[]
   tag_conflicts?: { tag_ref: string; name: string; rating: number | null }[]
+  /** 分享包里的寄语（没有则为 null） */
+  share_note?: string | null
+}
+
+/** 多粒度导入的一次提交参数 */
+export interface ShareImportSelection {
+  /** 勾选要导入的条目 share_id */
+  entryShareIds: string[]
+  /** 形如 `<entry_share_id>:description` / `:review`；partial 为真时未列出的字段不导入 */
+  includeFields: string[]
+  /** 形如 `<entry_share_id>:<tag_ref>`；partial 为真时未列出的标签不导入 */
+  includeTags: string[]
+  /** 这些条目的寄语合并进评价 */
+  mergeNotes: string[]
+  /** 是否启用按属性选择（关闭时整条导入） */
+  partial: boolean
 }
 
 export interface ShareTagColorGroup {
@@ -391,7 +454,7 @@ export interface ShareTagColorGroup {
 export interface ShareImportPreview {
   /** 提交时必须回传，用于确认"预览与提交是同一个包" */
   package_sha256: string
-  manifest: { entries?: { title?: string }[]; [key: string]: unknown }
+  manifest: { entries?: ShareManifestEntry[]; [key: string]: unknown }
   warnings: string[]
   /** 展示层按此顺序取色。响应不含色值，保存后丢弃。 */
   tag_color_groups: ShareTagColorGroup[]
