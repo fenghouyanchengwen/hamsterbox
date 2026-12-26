@@ -69,6 +69,12 @@ interface FocusLabel {
   color: string
   size: number
   weight: number
+  /** 条目名称：在文字外绘制一圈圆角边框 */
+  boxed?: boolean
+  /** 条目名称：当前选中的条目标启用暖金色实心胶囊 */
+  selected?: boolean
+  /** 可选透明度；不填时沿用本次绘制的统一 alpha（聚焦动画用） */
+  alpha?: number
 }
 
 const FALLBACK_COLORS = ['#38BDF8', '#FB7185', '#A78BFA', '#34D399', '#F59E0B', '#F472B6', '#60A5FA']
@@ -606,6 +612,23 @@ function project3D(
   return { sx: w / 2 + x1 * s, sy: h / 2 + y2 * s, scale: s, depth: z2 }
 }
 
+const LABEL_FONT = '"Inter", "Segoe UI", "Microsoft YaHei", sans-serif'
+const LABEL_BOX_PAD_X = 9
+const LABEL_BOX_PAD_Y = 5
+const LABEL_BOX_RADIUS = 999
+const ENTRY_LABEL_BORDER = '#F5B34A'
+
+function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.min(r, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + radius, y)
+  ctx.arcTo(x + w, y, x + w, y + h, radius)
+  ctx.arcTo(x + w, y + h, x, y + h, radius)
+  ctx.arcTo(x, y + h, x, y, radius)
+  ctx.arcTo(x, y, x + w, y, radius)
+  ctx.closePath()
+}
+
 function drawText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -614,16 +637,76 @@ function drawText(
   color: string,
   size = 11.5,
   weight = 500,
+  boxed = false,
+  alpha = 1,
+  selected = false,
 ): void {
   ctx.save()
-  ctx.font = `${weight} ${size}px "Inter", "Segoe UI", "Microsoft YaHei", sans-serif`
+  ctx.font = `${weight} ${size}px ${LABEL_FONT}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)'
-  ctx.shadowBlur = 8
-  ctx.fillStyle = color
+  ctx.globalAlpha = alpha
+  if (boxed) {
+    const textWidth = ctx.measureText(text).width
+    roundedRectPath(
+      ctx,
+      x - textWidth / 2 - LABEL_BOX_PAD_X,
+      y - size / 2 - LABEL_BOX_PAD_Y,
+      textWidth + LABEL_BOX_PAD_X * 2,
+      size + LABEL_BOX_PAD_Y * 2,
+      LABEL_BOX_RADIUS,
+    )
+    if (selected) {
+      // 参考最初版星图的选中效果：暖金实心胶囊 + 深色文字，让当前条目一眼可见。
+      const fill = ctx.createLinearGradient(x, y - size / 2 - LABEL_BOX_PAD_Y, x, y + size / 2 + LABEL_BOX_PAD_Y)
+      fill.addColorStop(0, '#FFE6AE')
+      fill.addColorStop(0.55, '#F5B34A')
+      fill.addColorStop(1, '#E99A35')
+      ctx.shadowColor = 'rgba(245, 179, 74, 0.5)'
+      ctx.shadowBlur = 12
+      ctx.fillStyle = fill
+      ctx.fill()
+      ctx.shadowBlur = 0
+      ctx.globalAlpha = alpha * 0.95
+      ctx.strokeStyle = '#FFF1CC'
+      ctx.lineWidth = 1.2
+      ctx.stroke()
+      ctx.globalAlpha = alpha
+    } else {
+      ctx.fillStyle = 'rgba(5, 10, 22, 0.9)'
+      ctx.fill()
+      // 条目统一用暖金描边，和星图里的条目节点一致；标签名仍不加框。
+      ctx.globalAlpha = alpha * 0.86
+      ctx.strokeStyle = ENTRY_LABEL_BORDER
+      ctx.lineWidth = 1.25
+      ctx.stroke()
+      ctx.globalAlpha = alpha
+    }
+  }
+  ctx.shadowColor = selected ? 'rgba(0, 0, 0, 0)' : 'rgba(0, 0, 0, 0.85)'
+  ctx.shadowBlur = selected ? 0 : boxed ? 4 : 8
+  ctx.fillStyle = selected ? '#1D150A' : color
   ctx.fillText(text, x, y)
   ctx.restore()
+}
+
+/** 给带边框的条目名留出足够的半径距离，避免暗色底框压住节点本身。 */
+function boxedLabelOffset(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  size: number,
+  baseOffset: number,
+  ux: number,
+  uy: number,
+): number {
+  ctx.save()
+  ctx.font = `500 ${size}px ${LABEL_FONT}`
+  const textWidth = ctx.measureText(text).width
+  ctx.restore()
+  const halfWidth = textWidth / 2 + LABEL_BOX_PAD_X
+  const halfHeight = size / 2 + LABEL_BOX_PAD_Y
+  const support = Math.abs(ux) * halfWidth + Math.abs(uy) * halfHeight
+  return Math.max(baseOffset, support + 14)
 }
 
 function drawCollisionLabels(
@@ -636,16 +719,21 @@ function drawCollisionLabels(
   const placed: { x1: number; x2: number; y1: number; y2: number }[] = []
   for (const label of labels) {
     ctx.save()
-    ctx.font = `${label.weight} ${label.size}px "Inter", "Segoe UI", "Microsoft YaHei", sans-serif`
+    ctx.font = `${label.weight} ${label.size}px ${LABEL_FONT}`
     const textWidth = ctx.measureText(label.text).width
-    let x = Math.max(textWidth / 2 + 12, Math.min(w - textWidth / 2 - 12, label.x))
-    let y = Math.max(14, Math.min(h - 18, label.y))
+    const boxed = label.boxed === true
+    const effectiveAlpha = label.alpha ?? alpha
+    const halfWidth = textWidth / 2 + (boxed ? LABEL_BOX_PAD_X : 0)
+    const halfHeight = boxed ? label.size / 2 + LABEL_BOX_PAD_Y : 8
+    const step = boxed ? Math.max(24, halfHeight * 2 + 4) : 16
+    let x = Math.max(halfWidth + 12, Math.min(w - halfWidth - 12, label.x))
+    let y = Math.max(halfHeight + 6, Math.min(h - halfHeight - 10, label.y))
     for (let iter = 0; iter < 10; iter += 1) {
       const box = {
-        x1: x - textWidth / 2 - 4,
-        x2: x + textWidth / 2 + 4,
-        y1: y - 8,
-        y2: y + 8,
+        x1: x - halfWidth - 4,
+        x2: x + halfWidth + 4,
+        y1: y - halfHeight,
+        y2: y + halfHeight,
       }
       const hit = placed.some(
         (p) => !(box.x2 < p.x1 || box.x1 > p.x2 || box.y2 < p.y1 || box.y1 > p.y2),
@@ -653,19 +741,18 @@ function drawCollisionLabels(
       if (!hit) {
         break
       }
-      y += 16
-      if (y > h - 18) {
-        y = Math.max(12, label.y - 16 * (iter + 1))
+      y += step
+      if (y > h - halfHeight - 10) {
+        y = Math.max(halfHeight + 6, label.y - step * (iter + 1))
       }
     }
     placed.push({
-      x1: x - textWidth / 2 - 4,
-      x2: x + textWidth / 2 + 4,
-      y1: y - 8,
-      y2: y + 8,
+      x1: x - halfWidth - 4,
+      x2: x + halfWidth + 4,
+      y1: y - halfHeight,
+      y2: y + halfHeight,
     })
-    ctx.globalAlpha = alpha
-    drawText(ctx, label.text, x, y, label.color, label.size, label.weight)
+    drawText(ctx, label.text, x, y, label.color, label.size, label.weight, boxed, effectiveAlpha, label.selected === true)
     ctx.restore()
   }
 }
@@ -846,6 +933,8 @@ function drawDrillScene(
       color: '#FFFFFF',
       size: 14,
       weight: 650,
+      boxed: true,
+      selected: true,
     })
   } else {
     const centerColor = state.tag.color || FALLBACK_COLORS[0]
@@ -871,13 +960,17 @@ function drawDrillScene(
       const dx = proj.sx - center.sx
       const dy = proj.sy - center.sy
       const len = Math.hypot(dx, dy) || 1
+      const ux = dx / len
+      const uy = dy / len
+      const labelOffset = boxedLabelOffset(ctx, entry.title, 11.2, 24, ux, uy)
       labels.push({
-        x: proj.sx + (dx / len) * 24,
-        y: proj.sy + (dy / len) * 24,
+        x: proj.sx + ux * labelOffset,
+        y: proj.sy + uy * labelOffset,
         text: entry.title,
         color: '#E6EDF7',
         size: 11.2,
         weight: 500,
+        boxed: true,
       })
       hitTargets.push({
         type: 'entry',
@@ -1169,13 +1262,18 @@ function drawMesh(nowMs: number): void {
       const dxl = node.proj.sx - node.originProj.sx
       const dyl = node.proj.sy - node.originProj.sy
       const dl = Math.hypot(dxl, dyl) || 1
+      const ux = dxl / dl
+      const uy = dyl / dl
+      const labelOffset = boxedLabelOffset(ctx, node.entry.title, 10.5, 21, ux, uy)
       focusLabels.push({
-        x: node.proj.sx + (dxl / dl) * 21,
-        y: node.proj.sy + (dyl / dl) * 21,
+        x: node.proj.sx + ux * labelOffset,
+        y: node.proj.sy + uy * labelOffset,
         text: node.entry.title,
         color: node.entry.id === activeEntryId ? '#FFE2B0' : '#E6EDF7',
         size: 10.5,
         weight: 500,
+        boxed: true,
+        selected: node.entry.id === activeEntryId,
       })
       hitTargets.push({
         type: 'entry',
@@ -1269,6 +1367,8 @@ function drawMesh(nowMs: number): void {
   })
 
   // 交集节点
+  // 交集条目标题与其他条目名共用同一套碰撞布局，避免相邻的圆角边框互相压叠。
+  const interLabels: FocusLabel[] = []
   for (const iNode of interNodes) {
     const isSel = iNode.entry.id === activeEntryId
     ctx.save()
@@ -1281,15 +1381,17 @@ function drawMesh(nowMs: number): void {
     ctx.restore()
 
     const labelBelow = intersections.value.length > 1 && iNode.idx % 2 === 1
-    drawText(
-      ctx,
-      iNode.entry.title,
-      iNode.proj.sx,
-      iNode.proj.sy + (labelBelow ? 17 : -16),
-      isSel ? '#FFE2B0' : '#E6EDF7',
-      11.5,
-      isSel ? 650 : 500,
-    )
+    interLabels.push({
+      x: iNode.proj.sx,
+      y: iNode.proj.sy + (labelBelow ? 26 : -25),
+      text: iNode.entry.title,
+      color: isSel ? '#FFE2B0' : '#E6EDF7',
+      size: 11.5,
+      weight: isSel ? 650 : 500,
+      boxed: true,
+      selected: isSel,
+      alpha: 1,
+    })
     hitTargets.push({
       type: 'entry',
       id: iNode.entry.id,
@@ -1316,11 +1418,13 @@ function drawMesh(nowMs: number): void {
       paintEntryGlow(ctx, activeTarget.x, activeTarget.y, 6.2, true)
       revealLabels.push({
         x: activeTarget.x,
-        y: activeTarget.y + 22,
+        y: activeTarget.y + 30,
         text: active.title,
         color: '#FFE2B0',
         size: 12,
         weight: 650,
+        boxed: true,
+        selected: true,
       })
 
       const count = revealTags.value.length
@@ -1365,7 +1469,7 @@ function drawMesh(nowMs: number): void {
     }
   }
 
-  drawCollisionLabels(ctx, focusLabels, w, h, cam.focusAnim)
+  drawCollisionLabels(ctx, [...interLabels, ...focusLabels], w, h, cam.focusAnim)
   if (revealLabels.length > 0) {
     drawCollisionLabels(ctx, revealLabels, w, h, 1)
   }
