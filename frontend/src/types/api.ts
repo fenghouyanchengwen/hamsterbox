@@ -372,7 +372,10 @@ export interface ShareExportSnapshot {
   share_review: string | null
   /** 导出时填写的寄语（没有则为 null） */
   share_note?: string | null
-  tags: { tag_ref: string; name: string; category_ref?: string; rating: number | null }[]
+  /** 标签定义；评分不在 tags 里，而在 entry_tags 的对应关系上 */
+  tags: { tag_ref: string; name: string; category_ref?: string }[]
+  /** 条目—标签关系（含评分） */
+  entry_tags?: { tag_ref: string; rating: number | null }[]
   resources: { share_id: string; file_name: string }[]
   /** 包内封面描述；本机没有可用封面（缺失、超过 5 MiB、非 PNG/JPEG/WebP）或不带封面导出时为 null */
   cover: ShareCover | null

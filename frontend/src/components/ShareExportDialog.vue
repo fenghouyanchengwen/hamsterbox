@@ -16,7 +16,7 @@ import {
   entryTypesOf,
 } from '../constants/labels'
 import type { Entry, EntryType, ShareExportPreview, ShareExportSnapshot, TagRef } from '../types/api'
-import { saveBlob } from '../utils/download'
+import { saveBlobWithDialog } from '../utils/download'
 import { describeApiError } from '../utils/error'
 import AppDialog from './AppDialog.vue'
 
@@ -123,6 +123,15 @@ function typeText(snapshot: ShareExportSnapshot): string {
   return list
     .map((type) => ENTRY_TYPE_LABELS[type as keyof typeof ENTRY_TYPE_LABELS] ?? type)
     .join(' / ')
+}
+
+/**
+ * 标签评分在快照里属于 `entry_tags`（标签定义在 `tags`，不带评分）。
+ * 之前直接读 `tag.rating` 得到 undefined，预览里看不到分数。
+ */
+function tagRatingOf(snapshot: ShareExportSnapshot, tagRef: string): number | null {
+  const row = snapshot.entry_tags?.find((item) => item.tag_ref === tagRef)
+  return row?.rating ?? null
 }
 
 /* ---- 临时条目表单 ---- */
@@ -260,6 +269,13 @@ async function handleClose(): Promise<void> {
 }
 
 async function runPreview(): Promise<void> {
+  // 已经预览过时，再点一次就收起预览
+  if (preview.value) {
+    preview.value = null
+    expanded.value = []
+    infoMessage.value = ''
+    return
+  }
   if (selectedIds.value.length === 0) {
     errorMessage.value = '至少选择一个条目'
     return
@@ -287,9 +303,14 @@ async function runExport(): Promise<void> {
   infoMessage.value = ''
   try {
     const blob = await exportSharePackage(selectedIds.value, includeCovers.value, notePayload.value)
-    saveBlob(blob, 'hamsterbox.hbox')
+    // 桌面端弹「另存为」让用户选路径再写盘；浏览器端退化为下载
+    const saved = await saveBlobWithDialog(blob, 'hamsterbox.hbox', '仓鼠盒分享包 (*.hbox)')
+    if (!saved.saved) {
+      infoMessage.value = saved.message
+      return
+    }
     exported.value = true
-    infoMessage.value = '已生成 hamsterbox.hbox，请在系统下载目录查看'
+    infoMessage.value = saved.message
   } catch (error) {
     errorMessage.value = describeApiError(error, '导出失败')
   } finally {
@@ -452,7 +473,9 @@ async function runExport(): Promise<void> {
                 <span v-if="item.tags.length === 0" class="faint">（无）</span>
                 <span v-for="tag in item.tags" :key="tag.tag_ref" class="tag">
                   {{ tag.name }}
-                  <span v-if="tag.rating !== null" class="rating">{{ tag.rating }} 分</span>
+                  <span v-if="tagRatingOf(item, tag.tag_ref) !== null" class="rating">
+                    {{ tagRatingOf(item, tag.tag_ref) }} 分
+                  </span>
                 </span>
               </span>
             </div>
@@ -472,7 +495,7 @@ async function runExport(): Promise<void> {
 
     <template #footer>
       <button class="btn" type="button" :disabled="loadingPreview" @click="runPreview">
-        {{ loadingPreview ? '检查中…' : '查看包内容' }}
+        {{ loadingPreview ? '检查中…' : preview ? '收起预览' : '查看包内容' }}
       </button>
       <button class="btn btn-primary" type="button" :disabled="exporting" @click="runExport">
         {{ exporting ? '导出中…' : '导出 .hbox' }}
