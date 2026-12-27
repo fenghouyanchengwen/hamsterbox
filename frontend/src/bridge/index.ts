@@ -41,8 +41,10 @@ export interface HamsterBoxBridge {
   pick_folder: () => Promise<string | null>
   /** 选择分享包文件；取消返回 null */
   pick_package: () => Promise<string | null>
-  /** 另存为对话框，返回目标路径；取消返回 null */
-  choose_save_path: () => Promise<string | null>
+  /** 另存为对话框，返回目标路径；取消返回 null。可传默认文件名与过滤器 */
+  choose_save_path: (saveFilename?: string, fileType?: string) => Promise<string | null>
+  /** 把 base64 编码的字节写入指定绝对路径；成功 { ok: true, path } */
+  save_bytes: (path: string, contentBase64: string) => Promise<BridgeResult & { path?: string }>
   /** 用系统默认程序打开资源；只接受 resource_id，路径由后端解析 */
   open_resource: (resourceId: number) => Promise<BridgeResult>
   /** 在文件管理器中定位资源 */
@@ -114,12 +116,25 @@ export async function pickPackage(): Promise<string | null> {
 }
 
 /** 另存为对话框。浏览器环境下返回 null */
-export async function chooseSavePath(): Promise<string | null> {
+export async function chooseSavePath(saveFilename = '', fileType = ''): Promise<string | null> {
   if (!hasBridge()) {
     console.warn('[bridge] 当前不在桌面窗口中，chooseSavePath 返回 null')
     return null
   }
-  return window.pywebview!.api.choose_save_path()
+  return window.pywebview!.api.choose_save_path(saveFilename, fileType)
+}
+
+/**
+ * 把字节写入用户选定的路径（桌面端导出保存用）。
+ *
+ * 内容以 base64 传过去：pywebview 的 JS→Python 调用走 JSON 序列化，
+ * 不适合直接传二进制；分享包通常只有几百 KB，base64 开销可以接受。
+ */
+export async function saveBytes(path: string, contentBase64: string): Promise<BridgeResult> {
+  if (!hasBridge()) {
+    return { ok: false, error: 'BRIDGE_UNAVAILABLE', message: '需要在桌面窗口中操作' }
+  }
+  return window.pywebview!.api.save_bytes(path, contentBase64)
 }
 
 /**

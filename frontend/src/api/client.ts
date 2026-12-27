@@ -820,6 +820,9 @@ export async function previewShareExport(
         tags: buildEntryTags(entry.id).map((item) => ({
           tag_ref: `mock-${item.tag_id}`,
           name: item.tag_name,
+        })),
+        entry_tags: buildEntryTags(entry.id).map((item) => ({
+          tag_ref: `mock-${item.tag_id}`,
           rating: item.rating,
         })),
         resources: (mockResources[entry.id] ?? []).map((item) => ({

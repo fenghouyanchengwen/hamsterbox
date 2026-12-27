@@ -604,3 +604,21 @@ backend\.venv\Scripts\python.exe desktop\launcher.py
 | SSR 断言 | 6/6：导出框含寄语按钮 / 新建仅分享条目 / 附带封面 / 多体裁类型，导入框与瓦片可渲染 |
 | 应用截图 | 图标视图 5 个长短标题条目卡片高度一致；导出对话框显示寄语编辑、新建仅分享条目入口、附带封面 |
 
+## 十四、导出预览修正与桌面端选择保存路径（2026-12-24）
+
+| 项 | 改动 |
+|---|---|
+| 导出预览标签评分缺失 | 快照里 `tags` 只有标签定义（`tag_ref`/`name`/`category_ref`），评分在 `entry_tags`（`tag_ref`/`rating`）。原来预览直接读 `tag.rating` 得到 `undefined`，所以看不到分数。`ShareExportSnapshot` 类型补上 `entry_tags`、`tags` 去掉了不存在的 `rating`；`ShareExportDialog` 新增 `tagRatingOf(snapshot, tagRef)` 从 `entry_tags` 取分数；mock 数据同步 |
+| 预览按钮改为可收起 | `runPreview()` 在已有预览时**收起**预览（清空 `preview`/`expanded`/提示），按钮文案在 `查看包内容` 与 `收起预览` 之间切换 |
+| 桌面端选保存路径 | 后端 `NativeBridge` 新增 `save_bytes(path, content_base64) -> {ok, path?, error?, message?}`（校验绝对路径/目录存在/base64/64 MiB 上限，写同目录临时文件再 `os.replace` 原子落盘）；`choose_save_path` 支持透传 `save_filename` 与 `file_types`，并新增 `_normalize_paths` 修复"单选返回字符串被 `list()` 拆成字符"的问题。前端 `bridge/index.ts` 增加 `saveBytes`、`chooseSavePath` 传参；`utils/download.ts` 新增 `blobToBase64` 与 `saveBlobWithDialog`：桌面窗口先弹「另存为」再写盘，浏览器退化为 `<a download>` |
+
+### 验证
+
+| 检查 | 结果 |
+|---|---|
+| 桥桩测试 | **16/16**：save_bytes 成功/内容一致/覆盖写/相对路径与空路径被拒/非法 base64/目录不存在/无临时文件残留；choose_save_path 透传默认文件名与过滤器、取消返回 None；单字符串与元组形态的 pick_files 归一 |
+| 已有桥接测试 | `tests/adapters/test_bridge.py` **19 passed** |
+| `vue-tsc --noEmit` | 0 错误 |
+| `vite build` | JS 204.78 kB（gzip 71.43 kB），CSS 55.33 kB |
+| 应用截图 | 导出预览展开后显示「科幻 8 分」；预览打开时按钮为「收起预览」 |
+
