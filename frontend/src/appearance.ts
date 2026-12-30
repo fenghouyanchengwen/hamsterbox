@@ -1,7 +1,7 @@
 /**
- * 外观设置：主题与界面密度。
+ * 外观设置：主题与条目展示形态（列表 / 图标）。
  *
- * 纯前端能力，不依赖后端接口，因此可以独立于"库位置/重建索引"先做。
+ * 纯前端能力，不依赖后端接口。
  * 设置保存在本机浏览器存储里（localStorage）。
  *
  * 注意：localStorage 按 origin 隔离，`localhost:5173` 与 `127.0.0.1:5173`、
@@ -11,26 +11,110 @@
 
 import { ref, watch } from 'vue'
 
-export type ThemeMode = 'light' | 'dark' | 'system'
-export type Density = 'comfortable' | 'compact'
+export type ThemeId = 'light' | 'dark' | 'acorn'
+export type ThemeMode = ThemeId
 /** 条目在列表区的展示形态：列表（横向卡片）或图标（网格） */
 export type EntryLayout = 'list' | 'grid'
 
+export interface ThemePreviewPalette {
+  bg: string
+  sidebar: string
+  panel: string
+  panelAlt: string
+  border: string
+  text: string
+  textDim: string
+  accent: string
+  accentSoft: string
+  warn: string
+}
+
+export interface ThemePreset {
+  id: ThemeId
+  label: string
+  badge: string
+  description: string
+  colorScheme: 'light' | 'dark'
+  preview: ThemePreviewPalette
+}
+
+export const THEME_PRESETS: readonly ThemePreset[] = [
+  {
+    id: 'light',
+    label: '默认浅色',
+    badge: '默认',
+    description: '清爽明快的清风蓝白工作台，信息层级干净利落。',
+    colorScheme: 'light',
+    preview: {
+      bg: '#f7f8fa',
+      sidebar: '#ffffff',
+      panel: '#ffffff',
+      panelAlt: '#fbfcfe',
+      border: '#e5e7eb',
+      text: '#1f1f1f',
+      textDim: '#5a6b85',
+      accent: '#5b8ff9',
+      accentSoft: '#eef3ff',
+      warn: '#f6bd16',
+    },
+  },
+  {
+    id: 'dark',
+    label: '深色主题',
+    badge: '夜幕',
+    description: '低眩光深灰夜幕底色，适合夜间浏览与暗室影音整理。',
+    colorScheme: 'dark',
+    preview: {
+      bg: '#14161a',
+      sidebar: '#1b1e24',
+      panel: '#1b1e24',
+      panelAlt: '#22262e',
+      border: '#2c313a',
+      text: '#e6e8ec',
+      textDim: '#a3acbb',
+      accent: '#7aa6ff',
+      accentSoft: '#1e2a44',
+      warn: '#f6c445',
+    },
+  },
+  {
+    id: 'acorn',
+    label: '暖栗松果',
+    badge: '木屋',
+    description: '暖羊皮纸米杏底配胡桃木墨色与琥珀榛果橙，如温润的木质藏书盒。',
+    colorScheme: 'light',
+    preview: {
+      bg: '#f4ede2',
+      sidebar: '#fbf7f0',
+      panel: '#fbf7f0',
+      panelAlt: '#efe6d8',
+      border: '#e2d5c3',
+      text: '#2c2119',
+      textDim: '#6b5747',
+      accent: '#c46a2b',
+      accentSoft: '#f5e3d0',
+      warn: '#d9951a',
+    },
+  },
+]
+
 export interface AppearanceSettings {
   theme: ThemeMode
-  density: Density
   entryLayout: EntryLayout
 }
 
 const STORAGE_KEY = 'hamsterbox.appearance'
 const DEFAULTS: AppearanceSettings = {
-  theme: 'system',
-  density: 'comfortable',
+  theme: 'light',
   entryLayout: 'list',
 }
 
-function isThemeMode(value: unknown): value is ThemeMode {
-  return value === 'light' || value === 'dark' || value === 'system'
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return value === 'light' || value === 'dark' || value === 'acorn'
+}
+
+export function getThemePreset(theme: ThemeMode): ThemePreset {
+  return THEME_PRESETS.find((preset) => preset.id === theme) ?? THEME_PRESETS[0]
 }
 
 function read(): AppearanceSettings {
@@ -45,7 +129,6 @@ function read(): AppearanceSettings {
     const parsed = JSON.parse(raw) as Partial<AppearanceSettings>
     return {
       theme: isThemeMode(parsed.theme) ? parsed.theme : DEFAULTS.theme,
-      density: parsed.density === 'compact' ? 'compact' : 'comfortable',
       entryLayout: parsed.entryLayout === 'grid' ? 'grid' : 'list',
     }
   } catch {
@@ -65,31 +148,15 @@ function persist(value: AppearanceSettings): void {
   }
 }
 
-function systemPrefersDark(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false
-  }
-  return window.matchMedia('(prefers-color-scheme: dark)').matches
-}
-
-/** 把 'system' 解析成实际生效的明暗 */
-export function resolvedTheme(mode: ThemeMode): 'light' | 'dark' {
-  if (mode !== 'system') {
-    return mode
-  }
-  return systemPrefersDark() ? 'dark' : 'light'
-}
-
 function apply(settings: AppearanceSettings): void {
   if (typeof document === 'undefined') {
     return
   }
-  const theme = resolvedTheme(settings.theme)
+  const preset = getThemePreset(settings.theme)
   const root = document.documentElement
-  root.dataset.theme = theme
-  root.dataset.density = settings.density
-  // 让原生控件（滚动条、下拉、日期选择器）跟随明暗
-  root.style.colorScheme = theme
+  root.dataset.theme = preset.id
+  // 让原生控件（滚动条、下拉、复选框）跟随主题明暗底色
+  root.style.colorScheme = preset.colorScheme
 }
 
 /** 全局唯一的外观状态 */
@@ -97,10 +164,6 @@ export const appearance = ref<AppearanceSettings>(read())
 
 export function setTheme(theme: ThemeMode): void {
   appearance.value = { ...appearance.value, theme }
-}
-
-export function setDensity(density: Density): void {
-  appearance.value = { ...appearance.value, density }
 }
 
 export function setEntryLayout(entryLayout: EntryLayout): void {
@@ -119,13 +182,4 @@ export function initAppearance(): void {
     },
     { deep: true },
   )
-
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      // 只有"跟随系统"时才需要响应系统切换
-      if (appearance.value.theme === 'system') {
-        apply(appearance.value)
-      }
-    })
-  }
 }

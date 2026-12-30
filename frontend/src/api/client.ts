@@ -29,6 +29,7 @@ import {
   type EntryUpdatePayload,
   type HealthResponse,
   type Paginated,
+  type RecycleBinResponse,
   type Resource,
   type ResourceCreatePayload,
   type ResourceDeletePreview,
@@ -39,6 +40,8 @@ import {
   type ShareExportPreview,
   type ShareImportPreview,
   type ShareImportResult,
+  type ShareImportSelection,
+  type SettingsInfo,
   type StatsOverview,
   type Tag,
   type TagCategory,
@@ -221,6 +224,50 @@ export async function getVersion(): Promise<VersionResponse> {
   return request<VersionResponse>('/version')
 }
 
+/** 库文件（library.db）位置，设置页展示用。 */
+export async function getLibraryLocation(): Promise<SettingsInfo> {
+  if (USE_MOCK) {
+    return delay({ library_path: 'data/library.db（演示环境）' })
+  }
+  return request<SettingsInfo>('/settings')
+}
+
+/* ------------------------------------------------------------------ */
+/* 回收站（移出库的条目）                                              */
+/* ------------------------------------------------------------------ */
+
+/** 回收站列表：从库中移出（lifecycle_state=removed）的条目。 */
+export async function listRecycleBin(): Promise<RecycleBinResponse> {
+  if (USE_MOCK) {
+    return delay({ items: [], total: 0 })
+  }
+  return request<RecycleBinResponse>('/recycle')
+}
+
+/** 把回收站里的条目恢复为正式库条目。 */
+export async function restoreEntry(entryId: number): Promise<Entry> {
+  if (USE_MOCK) {
+    fail(404, 'ENTRY_NOT_FOUND', `条目 ${entryId} 不存在`)
+  }
+  return request<Entry>(`/recycle/${entryId}/restore`, { method: 'POST' })
+}
+
+/** 彻底删除回收站里的条目（删除数据库记录与托管封面；不删除磁盘原始文件）。 */
+export async function purgeEntry(entryId: number): Promise<void> {
+  if (USE_MOCK) {
+    return delay(undefined)
+  }
+  return request<void>(`/recycle/${entryId}`, { method: 'DELETE' })
+}
+
+/** 清空回收站。 */
+export async function emptyRecycleBin(): Promise<void> {
+  if (USE_MOCK) {
+    return delay(undefined)
+  }
+  return request<void>('/recycle', { method: 'DELETE' })
+}
+
 /* ------------------------------------------------------------------ */
 /* 条目                                                                */
 /* ------------------------------------------------------------------ */
@@ -348,6 +395,49 @@ export async function createEntry(payload: EntryCreatePayload): Promise<Entry> {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+/**
+ * 新建"仅用于分享"的临时条目：不出现在列表与检索里，
+ * 分享完成后由用户选择转正（promoteTemporaryEntry）或丢弃（discardTemporaryEntry）。
+ */
+export async function createTemporaryEntry(payload: EntryCreatePayload): Promise<Entry> {
+  if (USE_MOCK) {
+    const created = await createEntry(payload)
+    return { ...created, lifecycle_state: 'temporary' }
+  }
+  return request<Entry>('/entries/temporary', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 把临时条目保存为正式库条目；可选传入新的整体评价 */
+export async function promoteTemporaryEntry(entryId: number, review?: string | null): Promise<Entry> {
+  if (USE_MOCK) {
+    const target = mockEntries.find((entry) => entry.id === entryId)
+    if (!target) {
+      fail(404, 'ENTRY_NOT_FOUND', `条目 ${entryId} 不存在`)
+    }
+    target.lifecycle_state = 'library'
+    target.updated_at = new Date().toISOString()
+    return delay(target)
+  }
+  const body = review === undefined ? undefined : JSON.stringify({ review })
+  return request<Entry>(`/entries/${entryId}/promote`, { method: 'POST', body })
+}
+
+/** 丢弃临时条目（后端会拒绝删除正式条目） */
+export async function discardTemporaryEntry(entryId: number): Promise<void> {
+  if (USE_MOCK) {
+    const index = mockEntries.findIndex((entry) => entry.id === entryId)
+    if (index >= 0) {
+      mockEntries.splice(index, 1)
+    }
+    await delay(undefined)
+    return
+  }
+  await request<void>(`/entries/${entryId}/temporary`, { method: 'DELETE' })
 }
 
 export async function updateEntry(
@@ -757,7 +847,11 @@ async function uploadBinary<T>(path: string, data: ArrayBuffer): Promise<T> {
 }
 
 /** 导出前预览：返回将要写入分享包的条目快照，不产生文件 */
-export async function previewShareExport(entryIds: number[]): Promise<ShareExportPreview> {
+export async function previewShareExport(
+  entryIds: number[],
+  includeCovers = true,
+  shareNotes: Record<string, string> = {},
+): Promise<ShareExportPreview> {
   if (USE_MOCK) {
     const entries = mockEntries
       .filter((entry) => entryIds.includes(entry.id))
@@ -768,9 +862,13 @@ export async function previewShareExport(entryIds: number[]): Promise<ShareExpor
         description: entry.description,
         source_review: entry.review,
         share_review: null,
+        share_note: shareNotes[String(entry.id)] ?? null,
         tags: buildEntryTags(entry.id).map((item) => ({
           tag_ref: `mock-${item.tag_id}`,
           name: item.tag_name,
+        })),
+        entry_tags: buildEntryTags(entry.id).map((item) => ({
+          tag_ref: `mock-${item.tag_id}`,
           rating: item.rating,
         })),
         resources: (mockResources[entry.id] ?? []).map((item) => ({
@@ -783,12 +881,16 @@ export async function previewShareExport(entryIds: number[]): Promise<ShareExpor
   }
   return request<ShareExportPreview>('/share/export/preview', {
     method: 'POST',
-    body: JSON.stringify({ entry_ids: entryIds }),
+    body: JSON.stringify({ entry_ids: entryIds, include_covers: includeCovers, share_notes: shareNotes }),
   })
 }
 
 /** 导出分享包，返回 .hbox 文件内容 */
-export async function exportSharePackage(entryIds: number[]): Promise<Blob> {
+export async function exportSharePackage(
+  entryIds: number[],
+  includeCovers = true,
+  shareNotes: Record<string, string> = {},
+): Promise<Blob> {
   if (USE_MOCK) {
     return new Blob([`MOCK-HBOX entries=${entryIds.length}`], { type: SHARE_MEDIA_TYPE })
   }
@@ -796,7 +898,7 @@ export async function exportSharePackage(entryIds: number[]): Promise<Blob> {
   const response = await fetch(`${BASE}/share/export`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ entry_ids: entryIds }),
+    body: JSON.stringify({ entry_ids: entryIds, include_covers: includeCovers, share_notes: shareNotes }),
   })
   if (!response.ok) {
     let body: ApiErrorBody = { code: 'UNKNOWN', message: `HTTP ${response.status}` }
@@ -813,7 +915,8 @@ export async function exportSharePackage(entryIds: number[]): Promise<Blob> {
 /**
  * 预览导入：只读，不写库。
  *
- * tagCategories 形如 `${tag_ref}:${category_id}`，不传则导入到系统「未分类标签」。
+ * tagCategories 形如 `${tag_ref}:${category_id}`，不传时优先复用接收方已有同名标签的分类；
+ * 匹配不到本地标签的新标签才进入系统「未分类标签」。
  * resourceChoices 形如 `${resource_share_id}:${候选 resource_id}`，用于多个同摘要候选时手动选择。
  */
 export async function previewShareImport(
@@ -832,6 +935,8 @@ export async function previewShareImport(
  * 提交导入：必须带上预览返回的 package_sha256，后端据此确认是同一个包。
  *
  * entryShareIds 为空表示导入包内全部条目。
+ * selection 传入时启用多粒度导入（partial=true）：只导入列出的简介/评价字段与标签，
+ * mergeNotes 里的条目把寄语合并进评价。
  */
 export async function commitShareImport(
   data: ArrayBuffer,
@@ -839,12 +944,19 @@ export async function commitShareImport(
   entryShareIds: string[] = [],
   tagCategories: string[] = [],
   resourceChoices: string[] = [],
+  selection?: ShareImportSelection,
 ): Promise<ShareImportResult> {
   const query = new URLSearchParams()
   query.set('preview_sha256', previewSha256)
   entryShareIds.forEach((id) => query.append('entry_share_id', id))
   tagCategories.forEach((item) => query.append('tag_category', item))
   resourceChoices.forEach((item) => query.append('resource_choice', item))
+  if (selection) {
+    query.set('partial', String(selection.partial))
+    selection.includeFields.forEach((item) => query.append('include_field', item))
+    selection.includeTags.forEach((item) => query.append('include_tag', item))
+    selection.mergeNotes.forEach((id) => query.append('merge_note', id))
+  }
   return uploadBinary<ShareImportResult>(`/share/import?${query.toString()}`, data)
 }
 

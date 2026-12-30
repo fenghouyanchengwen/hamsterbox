@@ -194,3 +194,16 @@ def test_unknown_extensions_are_ignored_and_integral_floats_rejected(manifest):
     entry["entry_tags"][0]["rating"] = 1.0
     with pytest.raises(SharePreviewError, match="JSON 整数"):
         preview_share_package(package(manifest))
+
+
+def test_types_must_start_with_primary_type(manifest):
+    entry = manifest["entries"][0]
+    others = [item for item in ("game", "audio") if item != entry["type"]]
+    entry["types"] = [entry["type"], others[0]]
+    assert preview_share_package(package(manifest)).manifest["entries"][0]["types"] == entry["types"]
+    entry["types"] = [others[0], entry["type"]]
+    with pytest.raises(SharePreviewError, match="主体裁"):
+        preview_share_package(package(manifest))
+    entry["types"] = [entry["type"], entry["type"]]
+    with pytest.raises(SharePreviewError, match="不符合格式规范"):
+        preview_share_package(package(manifest))

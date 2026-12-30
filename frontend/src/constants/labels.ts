@@ -27,6 +27,28 @@ export function entryTypeLabel(type: EntryType): string {
   return ENTRY_TYPE_LABELS[type] ?? type
 }
 
+/**
+ * 条目的全部体裁（去重）。
+ * 后端多体裁 `types` 为空（旧数据/测试桩）时退回主类型 `type`。
+ */
+export function entryTypesOf(entry: {
+  type: EntryType
+  types?: EntryType[] | null
+}): EntryType[] {
+  const list = entry.types && entry.types.length > 0 ? entry.types : [entry.type]
+  return Array.from(new Set(list))
+}
+
+/** 全部体裁的中文名，多个用「 / 」连接 */
+export function entryTypesLabel(entry: {
+  type: EntryType
+  types?: EntryType[] | null
+}): string {
+  return entryTypesOf(entry)
+    .map((item) => entryTypeLabel(item))
+    .join(' / ')
+}
+
 /** 资源可用性的中文说明 */
 export const AVAILABILITY_LABELS: Record<ResourceAvailability, string> = {
   present: '正常',

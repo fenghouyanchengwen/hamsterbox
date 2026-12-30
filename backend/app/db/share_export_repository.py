@@ -12,6 +12,7 @@ from app.db.models import (
     AppSettingModel,
     EntryModel,
     EntryTagModel,
+    EntryTypeModel,
     ResourceModel,
     TagCategoryModel,
     TagModel,
@@ -48,6 +49,10 @@ class ExportEntry:
     resources: tuple[ExportResource, ...]
     tags: tuple[ExportTag, ...]
     cover_path: str | None = None
+    # 完整体裁列表，第一项是主体裁 type。
+    types: tuple[str, ...] = ()
+    # 条目主键，用于把导出时填的"寄语"按条目对上号（不外泄到分享包）。
+    entry_id: int = 0
 
 
 class ShareExportRepository:
@@ -75,7 +80,9 @@ class ShareExportRepository:
 
     def get(self, entry_id: int) -> ExportEntry | None:
         entry = self.session.get(EntryModel, entry_id)
-        if entry is None or entry.lifecycle_state != "library":
+        # 正式条目与"仅用于分享"的临时派生条目都可以导出；临时条目不出现在
+        # 列表/检索里，但导出分享包时必须能读到它的快照。
+        if entry is None or entry.lifecycle_state not in ("library", "temporary"):
             return None
         resources = self.session.scalars(
             select(ResourceModel).where(ResourceModel.entry_id == entry_id).order_by(ResourceModel.id)
@@ -100,4 +107,14 @@ class ShareExportRepository:
                 for tag, category_name, rating in rows
             ),
             cover_path=entry.cover_path,
+            types=self._types(entry.id, entry.type),
+            entry_id=entry.id,
         )
+
+    def _types(self, entry_id: int, primary: str) -> tuple[str, ...]:
+        rows = self.session.scalars(
+            select(EntryTypeModel.type)
+            .where(EntryTypeModel.entry_id == entry_id)
+            .order_by(EntryTypeModel.position, EntryTypeModel.type)
+        ).all()
+        return (primary, *(item for item in rows if item != primary))

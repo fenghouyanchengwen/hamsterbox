@@ -377,10 +377,6 @@ async function removeTag(tag: Tag): Promise<void> {
       </div>
     </div>
 
-    <p class="faint hint">
-      删除仍被条目使用的标签会返回 409，需要先在条目上移除；分类非空时也不能删除。
-      这些约束由后端校验，界面只负责提示。
-    </p>
   </div>
 </template>
 

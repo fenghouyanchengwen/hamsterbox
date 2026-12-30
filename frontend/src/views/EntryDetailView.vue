@@ -15,15 +15,21 @@ import {
   upsertEntryTag,
 } from '../api/client'
 import { hasBridge, openResource, pickFiles, waitForBridge } from '../bridge'
-import { AVAILABILITY_LABELS, ENTRY_TYPE_OPTIONS, entryTypeLabel } from '../constants/labels'
+import {
+  AVAILABILITY_LABELS,
+  ENTRY_TYPE_OPTIONS,
+  entryTypesLabel,
+  entryTypesOf,
+} from '../constants/labels'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import RatingScale from '../components/RatingScale.vue'
-import ResourceDeleteDialog from '../components/ResourceDeleteDialog.vue'
 import TagChip from '../components/TagChip.vue'
 import TagPicker from '../components/TagPicker.vue'
 import type {
   Entry,
+  EntryDetail,
+  EntryUpdatePayload,
   EntryTag,
   EntryType,
   Resource,
@@ -34,6 +40,7 @@ import { describeApiError } from '../utils/error'
 import {
   COVER_MAX_BYTES,
   COVER_MIME_TYPES,
+  entryCoverGradient,
   entryCoverUrl,
   forgetCoverMissing,
   markCoverMissing,
@@ -51,13 +58,18 @@ import { formatBytes, formatDateTime } from '../utils/format'
  * 所有写操作都走"先请求、成功后改本地状态"，失败时保留原状并显示错误，
  * 避免乐观更新在 409/422 时把界面改成与后端不一致的样子。
  */
-const props = defineProps<{
-  entry: Entry
-  /** 标签分类，用于给标签胶囊取颜色（Tag 自身没有颜色） */
-  categories: TagCategory[]
-  /** 全量标签（带分类颜色），"添加标签"面板用 */
-  tagRefs: TagRef[]
-}>()
+const props = withDefaults(
+  defineProps<{
+    entry: Entry
+    /** 标签分类，用于给标签胶囊取颜色（Tag 自身没有颜色） */
+    categories: TagCategory[]
+    /** 全量标签（带分类颜色），"添加标签"面板用 */
+    tagRefs: TagRef[]
+    /** pane：普通详情栏的新版大封面布局；drawer：星图浮层保持原有紧凑样式 */
+    variant?: 'pane' | 'drawer'
+  }>(),
+  { variant: 'pane' },
+)
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -69,6 +81,8 @@ const emit = defineEmits<{
 const resources = ref<Resource[]>([])
 const entryTags = ref<EntryTag[]>([])
 const loading = ref(false)
+/** 完整详情：列表接口不返回个人评价，简介/评价以这里为准 */
+const detailRecord = ref<EntryDetail | null>(null)
 
 /**
  * 能不能调原生文件选择器。
@@ -91,7 +105,10 @@ const infoMessage = ref('')
 const confirmRemove = ref(false)
 const busy = ref(false)
 
-const typeLabel = computed(() => entryTypeLabel(props.entry.type))
+const typeLabel = computed(() => entryTypesLabel(props.entry))
+const isDrawer = computed(() => props.variant === 'drawer')
+const displayDescription = computed(() => detailRecord.value?.description ?? props.entry.description)
+const displayReview = computed(() => detailRecord.value?.review ?? props.entry.review ?? null)
 
 const usedTagIds = computed(() => entryTags.value.map((item) => item.tag_id))
 
@@ -114,16 +131,18 @@ async function loadAll() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const [detail, tags] = await Promise.all([
+    const [entryDetail, tags] = await Promise.all([
       getEntry(props.entry.id),
       listEntryTags(props.entry.id),
     ])
-    resources.value = detail.resources
+    detailRecord.value = entryDetail
+    resources.value = entryDetail.resources
     entryTags.value = tags
     // 详情响应带 has_cover，是判断"有没有封面"最准确的一手来源
-    coverPresent.value = detail.has_cover ?? false
+    coverPresent.value = entryDetail.has_cover ?? false
   } catch (error) {
     errorMessage.value = describeApiError(error, '无法加载条目详情')
+    detailRecord.value = null
     resources.value = []
     entryTags.value = []
   } finally {
@@ -139,17 +158,31 @@ async function loadAll() {
 
 const editing = ref(false)
 const editTitle = ref('')
-const editType = ref<EntryType>('other')
+const editTypes = ref<EntryType[]>(['other'])
 const editDescription = ref('')
+const editReview = ref('')
 const editError = ref('')
 const saving = ref(false)
 
 function startEdit() {
   editTitle.value = props.entry.title
-  editType.value = props.entry.type
-  editDescription.value = props.entry.description ?? ''
+  editTypes.value = entryTypesOf(props.entry)
+  editDescription.value = displayDescription.value ?? ''
+  editReview.value = displayReview.value ?? ''
   editError.value = ''
   editing.value = true
+}
+
+/** 体裁复选：至少保留一个 */
+function toggleEditType(type: EntryType): void {
+  if (editTypes.value.includes(type)) {
+    if (editTypes.value.length === 1) {
+      return
+    }
+    editTypes.value = editTypes.value.filter((item) => item !== type)
+  } else {
+    editTypes.value = [...editTypes.value, type]
+  }
 }
 
 function cancelEdit() {
@@ -171,15 +204,29 @@ async function saveEdit() {
     editError.value = '简介最多 20000 个字符'
     return
   }
+  if (!isDrawer.value && editReview.value.length > 10000) {
+    editError.value = '个人评价最多 10000 个字符'
+    return
+  }
 
   saving.value = true
   editError.value = ''
   try {
-    const updated = await updateEntry(props.entry.id, {
+    const payload: EntryUpdatePayload = {
       title,
-      type: editType.value,
       description: editDescription.value.trim() || null,
-    })
+      // 多体裁：第一项是主类型；后端会保证 types[0] === type
+      type: editTypes.value[0],
+      types: editTypes.value,
+    }
+    // 星图浮层保持旧行为，不改它没有展示的字段
+    if (!isDrawer.value) {
+      payload.review = editReview.value.trim() || null
+    }
+    const updated = await updateEntry(props.entry.id, payload)
+    if (detailRecord.value) {
+      detailRecord.value = { ...detailRecord.value, ...updated }
+    }
     editing.value = false
     emit('updated', updated)
   } catch (error) {
@@ -279,13 +326,10 @@ watch(
   },
 )
 
-/** 占位渐变色：与卡片/瓦片保持一致，用条目 id 派生 */
-const coverPlaceholderStyle = computed(() => {
-  const hue = (props.entry.id * 47) % 360
-  return {
-    backgroundImage: `linear-gradient(135deg, hsl(${hue}, 70%, 90%), hsl(${(hue + 40) % 360}, 65%, 80%))`,
-  }
-})
+/** 占位渐变色：与卡片/瓦片保持一致，用条目 id 派生并随主题明暗自适应 */
+const coverPlaceholderStyle = computed(() => ({
+  backgroundImage: entryCoverGradient(props.entry.id),
+}))
 
 async function chooseCover(): Promise<void> {
   coverInput.value?.click()
@@ -353,41 +397,6 @@ async function clearCover(): Promise<void> {
 
 const resourceBusyId = ref<number | null>(null)
 const confirmDetachId = ref<number | null>(null)
-
-/** 删除模式：逐文件勾选后交给 ResourceDeleteDialog 做二次确认 */
-const deleteMode = ref(false)
-const deleteSelected = ref<number[]>([])
-const showDeleteDialog = ref(false)
-
-const allDeleteSelected = computed(
-  () => resources.value.length > 0 && deleteSelected.value.length === resources.value.length,
-)
-
-function toggleDeleteMode(): void {
-  deleteMode.value = !deleteMode.value
-  deleteSelected.value = []
-  confirmDetachId.value = null
-}
-
-function toggleDeleteSelect(resourceId: number): void {
-  deleteSelected.value = deleteSelected.value.includes(resourceId)
-    ? deleteSelected.value.filter((id) => id !== resourceId)
-    : [...deleteSelected.value, resourceId]
-}
-
-function toggleSelectAllForDelete(): void {
-  deleteSelected.value = allDeleteSelected.value
-    ? []
-    : resources.value.map((item) => item.id)
-}
-
-function handleDeleted(): void {
-  showDeleteDialog.value = false
-  deleteMode.value = false
-  deleteSelected.value = []
-  infoMessage.value = '已把所选文件移入系统回收站'
-  void loadAll()
-}
 
 async function addFiles() {
   errorMessage.value = ''
@@ -549,17 +558,34 @@ watch(
           标题
           <input v-model="editTitle" class="field" />
         </label>
-        <label class="field-label">
-          类型
-          <select v-model="editType" class="field">
-            <option v-for="option in ENTRY_TYPE_OPTIONS" :key="option.value" :value="option.value">
+        <div class="field-label">
+          <span>类型（可多选）</span>
+          <div class="type-picker" role="group" aria-label="条目类型（可多选）">
+            <button
+              v-for="option in ENTRY_TYPE_OPTIONS"
+              :key="option.value"
+              class="type-chip"
+              :class="{ active: editTypes.includes(option.value) }"
+              type="button"
+              :aria-pressed="editTypes.includes(option.value)"
+              @click="toggleEditType(option.value)"
+            >
               {{ option.label }}
-            </option>
-          </select>
-        </label>
+            </button>
+          </div>
+        </div>
         <label class="field-label">
           简介
           <textarea v-model="editDescription" class="field" rows="3" />
+        </label>
+        <label v-if="!isDrawer" class="field-label">
+          个人评价
+          <textarea
+            v-model="editReview"
+            class="field"
+            rows="4"
+            placeholder="记录你当时的看法和评价（可选）"
+          />
         </label>
         <p v-if="editError" class="form-error">{{ editError }}</p>
         <div class="form-actions">
@@ -570,8 +596,10 @@ watch(
         </div>
       </form>
 
+      <!-- 普通详情栏：大封面在左、标签与评分在右；星图浮层沿用原来的上下顺序 -->
+      <div class="media-layout" :class="isDrawer ? 'media-drawer' : 'media-pane'">
       <!-- 标签与评分 -->
-      <section class="section">
+      <section class="section tags-section">
         <div class="section-head">
           <h3 class="section-title">标签与评分（1–10 分）</h3>
           <button
@@ -615,7 +643,7 @@ watch(
       </section>
 
       <!-- 封面 -->
-      <section class="section">
+      <section class="section cover-section">
         <div class="section-head">
           <h3 class="section-title">封面</h3>
         </div>
@@ -654,17 +682,22 @@ watch(
             </div>
             <p class="faint">
               支持 PNG、JPEG、WebP，最大 {{ COVER_MAX_BYTES / (1024 * 1024) }} MiB。
-              上传后由软件保存一份副本，原文件不受影响。
             </p>
           </div>
         </div>
       </section>
+      </div>
 
       <!-- 简介 -->
       <section class="section">
         <h3 class="section-title">简介</h3>
-        <p v-if="entry.description" class="description">{{ entry.description }}</p>
+        <p v-if="displayDescription" class="description">{{ displayDescription }}</p>
         <p v-else class="faint">暂无简介</p>
+        <div v-if="!isDrawer" class="review-block">
+          <h4 class="review-title">个人评价</h4>
+          <p v-if="displayReview" class="description review-text">{{ displayReview }}</p>
+          <p v-else class="faint">还没有写下个人评价，点右上角「编辑」记录你当时的看法。</p>
+        </div>
       </section>
 
       <!-- 关联文件 -->
@@ -675,33 +708,8 @@ watch(
             <span v-if="!bridgeReady" class="faint" title="需要桌面窗口才能拿到文件真实路径">
               浏览器中不可用
             </span>
-            <button
-              class="btn"
-              type="button"
-              :disabled="resources.length === 0"
-              @click="toggleDeleteMode"
-            >
-              {{ deleteMode ? '退出删除' : '删除文件' }}
-            </button>
             <button class="btn" type="button" @click="addFiles">添加文件</button>
           </div>
-        </div>
-
-        <div v-if="deleteMode" class="delete-bar">
-          <span class="faint">
-            勾选要删除的文件：已选 {{ deleteSelected.length }} / {{ resources.length }}
-          </span>
-          <button class="link" type="button" @click="toggleSelectAllForDelete">
-            {{ allDeleteSelected ? '全不选' : '全选' }}
-          </button>
-          <button
-            class="btn btn-danger"
-            type="button"
-            :disabled="deleteSelected.length === 0"
-            @click="showDeleteDialog = true"
-          >
-            删除所选（{{ deleteSelected.length }}）
-          </button>
         </div>
 
         <p v-if="loading" class="faint">加载中…</p>
@@ -715,13 +723,6 @@ watch(
         <ul v-else class="resource-list">
           <li v-for="resource in resources" :key="resource.id" class="resource-item">
             <div class="resource-row">
-              <input
-                v-if="deleteMode"
-                type="checkbox"
-                :checked="deleteSelected.includes(resource.id)"
-                :aria-label="`选择 ${resource.file_name}`"
-                @change="toggleDeleteSelect(resource.id)"
-              />
               <div class="resource-main">
                 <span class="resource-name" :title="resource.file_name">
                   {{ resource.file_name }}
@@ -783,13 +784,13 @@ watch(
         <button class="btn btn-danger" type="button" @click="confirmRemove = true">
           移出库
         </button>
-        <span class="faint">只从软件里移除记录，不会删除磁盘文件。</span>
+        <span class="faint">移出后条目会进入回收站，可随时恢复；磁盘文件不会被删除。</span>
       </template>
 
       <template v-else>
         <div class="confirm">
           <p class="confirm-text">
-            确认把「{{ entry.title }}」移出库？磁盘上的文件不会被删除。
+            确认把「{{ entry.title }}」移出库？条目会进入回收站，磁盘上的文件不会被删除。
           </p>
           <div class="confirm-actions">
             <button class="btn" type="button" :disabled="busy" @click="confirmRemove = false">
@@ -802,13 +803,6 @@ watch(
         </div>
       </template>
     </footer>
-
-    <ResourceDeleteDialog
-      v-if="showDeleteDialog"
-      :resource-ids="deleteSelected"
-      @close="showDeleteDialog = false"
-      @done="handleDeleted"
-    />
   </div>
 </template>
 
@@ -824,34 +818,6 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.delete-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 8px 10px;
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-}
-
-.delete-bar .faint {
-  color: var(--danger-ink);
-}
-
-.link {
-  padding: 2px 6px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--accent);
-  font-size: 12px;
-}
-
-.link:hover {
-  background: var(--accent-soft);
 }
 
 .header {
@@ -916,6 +882,62 @@ watch(
   font-weight: 600;
 }
 
+/* ---- 详情顶部：普通详情栏大封面在左、标签评分在右；星图浮层保持上下顺序 ---- */
+
+.media-layout {
+  min-width: 0;
+}
+
+.media-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.media-pane {
+  display: grid;
+  grid-template-columns: clamp(176px, 23%, 232px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.media-pane .cover-section {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.media-pane .tags-section {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.media-pane .cover-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.media-pane .cover-preview {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius);
+}
+
+.media-pane .cover-initial {
+  font-size: 56px;
+}
+
+.media-pane .cover-actions {
+  gap: 8px;
+}
+
+.media-pane .cover-buttons {
+  flex-wrap: wrap;
+}
+
 /* ---- 封面 ---- */
 
 .cover-row {
@@ -943,7 +965,7 @@ watch(
 }
 
 .cover-initial {
-  color: #fff;
+  color: var(--cover-initial-color);
   font-size: 28px;
   font-weight: 600;
   text-shadow: 0 1px 2px rgb(0 0 0 / 12%);
@@ -984,6 +1006,33 @@ watch(
   gap: 4px;
   color: var(--text-dim);
   font-size: 12px;
+}
+
+/* 类型复选：与筛选栏的类型胶囊同款外观 */
+.type-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.type-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.type-chip:hover {
+  border-color: var(--border-strong);
+}
+
+.type-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .form-error {
@@ -1093,6 +1142,26 @@ watch(
 .description {
   color: var(--text);
   white-space: pre-wrap;
+}
+
+.review-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.review-title {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+.review-text {
+  color: var(--text);
 }
 
 /* ---- 底部 ---- */

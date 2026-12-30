@@ -78,6 +78,8 @@ const starDetailEntry = ref<Entry | null>(null)
 
 /** 列表 / 图标视图，来自设置页的外观选项 */
 const layout = computed(() => appearance.value.entryLayout)
+/** 图标总览：未打开详情、列表栏占满两栏时，固定一行五张展示更大的封面 */
+const isGridOverview = computed(() => layout.value === 'grid' && props.selectedId === null)
 
 function setStarMode(enabled: boolean): void {
   if (enabled) {
@@ -210,6 +212,12 @@ async function batchRemove(): Promise<void> {
 
 function handleImported(): void {
   showImport.value = false
+  void load()
+  emit('changed')
+}
+
+/** 导出时把"仅分享条目"保存进库，需要刷新列表 */
+function handleExportChanged(): void {
   void load()
   emit('changed')
 }
@@ -368,16 +376,11 @@ async function load() {
   }
 }
 
-/* ---- 搜索防抖：输入停顿 250ms 才真正发请求，避免每敲一个字打一次接口 ---- */
+/* ---- 搜索：点「搜索」或按回车才真正发请求，输入过程中不检索 ---- */
 
-let debounceTimer: number | undefined
-
-watch(keyword, (value) => {
-  window.clearTimeout(debounceTimer)
-  debounceTimer = window.setTimeout(() => {
-    appliedKeyword.value = value.trim()
-  }, 250)
-})
+function submitSearch(): void {
+  appliedKeyword.value = keyword.value.trim()
+}
 
 watch(
   [
@@ -422,14 +425,27 @@ onMounted(async () => {
 
 const showForm = ref(false)
 const formTitle = ref('')
-const formType = ref<EntryType>('book')
+/** 体裁可多选：勾选的顺序即顺序，第一项作为主类型 type */
+const formTypes = ref<EntryType[]>(['book'])
 const formDescription = ref('')
 const formError = ref('')
 const submitting = ref(false)
 
+function toggleFormType(type: EntryType): void {
+  if (formTypes.value.includes(type)) {
+    if (formTypes.value.length === 1) {
+      return // 至少保留一个
+    }
+    formTypes.value = formTypes.value.filter((item) => item !== type)
+  } else {
+    formTypes.value = [...formTypes.value, type]
+  }
+}
+
 function openForm() {
   showForm.value = true
   formError.value = ''
+  formTypes.value = ['book']
 }
 
 function closeForm() {
@@ -459,7 +475,8 @@ async function submitForm() {
   try {
     const created = await createEntry({
       title,
-      type: formType.value,
+      type: formTypes.value[0],
+      types: formTypes.value,
       description: formDescription.value.trim() || null,
     })
     closeForm()
@@ -540,6 +557,7 @@ async function submitForm() {
       @pick-history="pickHistory"
       @clear-history="clearHistory"
       @remove-tag="removeTagFilter"
+      @search="submitSearch"
     >
       <template #after-types>
         <button
@@ -571,11 +589,22 @@ async function submitForm() {
 
     <form v-if="showForm" class="create-form" @submit.prevent="submitForm">
       <input v-model="formTitle" class="field" placeholder="标题，例如 三体（全集）" />
-      <select v-model="formType" class="field">
-        <option v-for="option in ENTRY_TYPE_OPTIONS" :key="option.value" :value="option.value">
-          {{ option.label }}
-        </option>
-      </select>
+      <div class="form-types" role="group" aria-label="条目类型（可多选）">
+        <span class="faint">类型（可多选，首个勾选的为主类型）</span>
+        <div class="type-picker">
+          <button
+            v-for="option in ENTRY_TYPE_OPTIONS"
+            :key="option.value"
+            class="type-chip"
+            :class="{ active: formTypes.includes(option.value) }"
+            type="button"
+            :aria-pressed="formTypes.includes(option.value)"
+            @click="toggleFormType(option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
       <textarea v-model="formDescription" class="field" rows="2" placeholder="简介（可选）" />
       <p v-if="formError" class="form-error">{{ formError }}</p>
       <div class="form-actions">
@@ -607,6 +636,7 @@ async function submitForm() {
               :entry="starDetailEntry"
               :categories="categories"
               :tag-refs="tagRefs"
+              variant="drawer"
               @close="closeStarDetail"
               @updated="handleStarDetailUpdated"
               @removed="handleStarDetailRemoved"
@@ -636,7 +666,7 @@ async function submitForm() {
         />
 
         <!-- 状态四：有数据。按设置里的条目视图切换列表 / 图标 -->
-        <div v-else class="list" :class="layout">
+        <div v-else class="list" :class="[layout, { 'grid-overview': isGridOverview }]">
           <template v-if="layout === 'grid'">
             <EntryTile
               v-for="entry in entries"
@@ -699,7 +729,13 @@ async function submitForm() {
       </template>
     </div>
 
-    <ShareExportDialog v-if="showExport" :entries="entries" @close="showExport = false" />
+    <ShareExportDialog
+      v-if="showExport"
+      :entries="entries"
+      :tag-refs="tagRefs"
+      @close="showExport = false"
+      @changed="handleExportChanged"
+    />
     <ShareImportDialog
       v-if="showImport"
       @close="showImport = false"
@@ -769,6 +805,38 @@ async function submitForm() {
   background: var(--panel-alt);
 }
 
+.form-types {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.type-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.type-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.type-chip:hover {
+  border-color: var(--border-strong);
+}
+
+.type-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .form-error {
   color: var(--danger);
   font-size: 12px;
@@ -822,12 +890,41 @@ async function submitForm() {
   padding-bottom: 16px;
 }
 
-/* 图标视图：按封面网格排布，一屏能看到更多条目 */
+/* 图标视图：按封面网格排布；打开详情、列表栏变窄时保持紧凑 */
 .list.grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 10px;
   align-items: start;
+}
+
+/* 未打开详情的图标总览：固定一行五张，封面和文字都放大一些 */
+.list.grid.grid-overview {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.list.grid.grid-overview :deep(.tile) {
+  gap: 9px;
+  padding: 10px;
+  border-radius: calc(var(--radius) + 2px);
+}
+
+.list.grid.grid-overview :deep(.title) {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.list.grid.grid-overview :deep(.type) {
+  left: 8px;
+  bottom: 8px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+
+.list.grid.grid-overview :deep(.initial) {
+  font-size: 44px;
 }
 
 .header-actions {

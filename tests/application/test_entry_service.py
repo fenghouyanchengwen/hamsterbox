@@ -218,8 +218,12 @@ def test_managed_cover_deduplication_cleanup_and_external_protection(tmp_path: P
     managed_jpeg = Path(path_a)
     assert managed_jpeg.is_file()
 
-    # 删除条目 A 时条目 B 仍在引用，托管文件必须保留。
+    # 移出条目 A 时条目 B 仍在引用，托管文件必须保留；A 在回收站里也还引用它。
     service.remove_entry(entry_a.id)
+    assert managed_jpeg.is_file()
+
+    # 彻底删除条目 A 后 B 仍在引用，托管文件继续保留。
+    service.purge_entry(entry_a.id)
     assert managed_jpeg.is_file()
 
     # 条目 B 更换为 WebP 后，旧 JPEG 无引用自动清理。
@@ -238,12 +242,14 @@ def test_managed_cover_deduplication_cleanup_and_external_protection(tmp_path: P
     with pytest.raises(EntryCoverTooLargeError):
         service.set_entry_cover(entry_b.id, PNG_BYTES + b"\x00" * MAX_COVER_BYTES)
 
-    # 历史遗留在托管目录外的外部路径，删除条目时绝不删除原文件。
+    # 历史遗留在托管目录外的外部路径，移出/彻底删除条目时绝不删除原文件。
     external_file = tmp_path / "legacy_external.png"
     external_file.write_bytes(PNG_BYTES)
     legacy_entry = service.create_entry(EntryCreate(title="历史条目", type=EntryType.BOOK))
     repository.cover_paths[legacy_entry.id] = str(external_file)
     service.remove_entry(legacy_entry.id)
+    assert external_file.is_file()
+    service.purge_entry(legacy_entry.id)
     assert external_file.is_file()
 
 

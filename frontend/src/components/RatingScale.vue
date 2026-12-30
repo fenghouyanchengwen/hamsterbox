@@ -139,7 +139,7 @@ function pick(value: number): void {
 }
 
 .hit:hover:not(:disabled) {
-  background: rgb(91 143 249 / 14%);
+  background: var(--star-hover-bg);
 }
 
 .hit:focus-visible {
@@ -155,7 +155,7 @@ function pick(value: number): void {
 }
 
 .scale.disabled .glyph.fill {
-  color: #c9bfa2;
+  color: var(--star-disabled-fill);
 }
 
 .hint {

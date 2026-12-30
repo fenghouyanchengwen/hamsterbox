@@ -194,6 +194,15 @@ SHARE_PACKAGE_V1_SCHEMA = json.loads(r"""
         "type": {
           "enum": ["game", "book", "video", "audio", "image", "model", "other"]
         },
+        "types": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["game", "book", "video", "audio", "image", "model", "other"]
+          }
+        },
         "description": {
           "type": ["string", "null"],
           "maxLength": 20000
@@ -208,6 +217,10 @@ SHARE_PACKAGE_V1_SCHEMA = json.loads(r"""
         "share_review": {
           "type": ["string", "null"],
           "maxLength": 10000
+        },
+        "share_note": {
+          "type": ["string", "null"],
+          "maxLength": 2000
         },
         "created_at": {
           "type": "string",

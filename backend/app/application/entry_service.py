@@ -251,17 +251,74 @@ class EntryService:
         self._cleanup_orphan_cover(old_cover_path)
 
     def remove_entry(self, entry_id: int) -> None:
-        self._require_entry(entry_id)
+        """移出库：软删除进入回收站（lifecycle_state=removed），磁盘文件与记录保留。"""
+        entry = self._require_entry(entry_id)
+        if entry.lifecycle_state == LifecycleState.REMOVED:
+            raise InvalidEntryLifecycleError(
+                f"条目 {entry_id} 已在回收站中",
+                details={"entry_id": entry_id, "lifecycle_state": entry.lifecycle_state.value},
+            )
+        updated = self.repository.update(
+            entry_id,
+            {
+                "lifecycle_state": LifecycleState.REMOVED,
+                "updated_at": datetime.now(timezone.utc),
+            },
+        )
+        if updated is None:
+            raise EntryNotFoundError(
+                f"条目 {entry_id} 不存在",
+                details={"entry_id": entry_id},
+            )
+
+    def restore_entry(self, entry_id: int) -> EntryRead:
+        """从回收站恢复条目为正式库条目。"""
+        entry = self._find_entry(entry_id)
+        if entry.lifecycle_state != LifecycleState.REMOVED:
+            raise InvalidEntryLifecycleError(
+                f"条目 {entry_id} 不在回收站中，不能恢复",
+                details={"entry_id": entry_id, "lifecycle_state": entry.lifecycle_state.value},
+            )
+        updated = self.repository.update(
+            entry_id,
+            {
+                "lifecycle_state": LifecycleState.LIBRARY,
+                "updated_at": datetime.now(timezone.utc),
+            },
+        )
+        if updated is None:
+            raise EntryNotFoundError(
+                f"条目 {entry_id} 不存在",
+                details={"entry_id": entry_id},
+            )
+        return updated
+
+    def purge_entry(self, entry_id: int) -> None:
+        """彻底删除回收站中的条目（连同资源记录与托管封面）。"""
+        entry = self._find_entry(entry_id)
+        if entry.lifecycle_state != LifecycleState.REMOVED:
+            raise InvalidEntryLifecycleError(
+                f"条目 {entry_id} 不在回收站中，不能彻底删除",
+                details={"entry_id": entry_id, "lifecycle_state": entry.lifecycle_state.value},
+            )
         old_cover_path = self.repository.get_cover_path(entry_id)
-
-        deleted = self.repository.delete(entry_id)
-
-        if not deleted:
+        if not self.repository.delete(entry_id):
             raise EntryNotFoundError(
                 f"条目 {entry_id} 不存在",
                 details={"entry_id": entry_id},
             )
         self._cleanup_orphan_cover(old_cover_path)
+
+    def list_removed_entries(self) -> list[EntryRead]:
+        """回收站列表：最近移出的排在前面。"""
+        return self.repository.list_removed()
+
+    def empty_recycle_bin(self) -> int:
+        """清空回收站，返回彻底删除的条目数。"""
+        removed = self.repository.list_removed()
+        for entry in removed:
+            self.purge_entry(entry.id)
+        return len(removed)
 
     def _create_with_state(
         self,
@@ -291,9 +348,20 @@ class EntryService:
                 self._cleanup_orphan_cover(cover_path)
             raise
 
-    def _require_entry(self, entry_id: int) -> EntryRead:
+    def _find_entry(self, entry_id: int) -> EntryRead:
+        """按主键取条目，不筛生命周期（回收站里的也要能取到）。"""
         entry = self.repository.get(entry_id)
         if entry is None:
+            raise EntryNotFoundError(
+                f"条目 {entry_id} 不存在",
+                details={"entry_id": entry_id},
+            )
+        return entry
+
+    def _require_entry(self, entry_id: int) -> EntryRead:
+        """普通接口用的查询：已被移入回收站的条目视为不存在。"""
+        entry = self._find_entry(entry_id)
+        if entry.lifecycle_state == LifecycleState.REMOVED:
             raise EntryNotFoundError(
                 f"条目 {entry_id} 不存在",
                 details={"entry_id": entry_id},

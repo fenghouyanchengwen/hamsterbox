@@ -27,6 +27,8 @@ const emit = defineEmits<{
   (e: 'clear-history'): void
   (e: 'remove-tag', tagId: number): void
   (e: 'update:tag-range', tagId: number, range: TagRatingRange): void
+  /** 按回车或点「搜索」时才真正发起检索（输入过程中不发请求） */
+  (e: 'search'): void
 }>()
 
 const RATING_OPTIONS = [6, 8, 9]
@@ -92,13 +94,17 @@ function toggleType(type: EntryType) {
 <template>
   <div class="filter-bar">
     <div class="search-wrap">
-      <input
-        class="field search"
-        type="search"
-        placeholder="搜索标题或简介"
-        :value="keyword"
-        @input="handleKeyword"
-      />
+      <div class="search-row">
+        <input
+          class="field search"
+          type="search"
+          placeholder="搜索标题或简介（回车或点搜索）"
+          :value="keyword"
+          @input="handleKeyword"
+          @keydown.enter.prevent="emit('search')"
+        />
+        <button class="btn search-btn" type="button" @click="emit('search')">搜索</button>
+      </div>
 
       <ul v-if="showHistory" class="history">
         <li v-for="item in history" :key="item">
@@ -196,6 +202,15 @@ function toggleType(type: EntryType) {
   min-width: 250px;
 }
 
+.search-row {
+  display: flex;
+  gap: 6px;
+}
+
+.search-btn {
+  flex: none;
+}
+
 .search {
   width: 100%;
 }
@@ -209,10 +224,10 @@ function toggleType(type: EntryType) {
   margin: 0;
   padding: 4px;
   list-style: none;
-  border: 1px solid var(--border, #d6d6d6);
-  border-radius: 6px;
-  background: var(--surface, #fff);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
 }
 
 .history-item,
@@ -222,17 +237,18 @@ function toggleType(type: EntryType) {
   border: 0;
   border-radius: 4px;
   background: transparent;
+  color: var(--text);
   text-align: left;
   cursor: pointer;
 }
 
 .history-item:hover,
 .history-clear:hover {
-  background: var(--surface-hover, #f0f0f0);
+  background: var(--panel-alt);
 }
 
 .history-clear {
-  color: var(--muted, #888);
+  color: var(--text-dim);
   font-size: 12px;
 }
 
@@ -258,16 +274,25 @@ function toggleType(type: EntryType) {
 
 .type-chip {
   padding: 3px 10px;
-  border: 1px solid var(--border, #d6d6d6);
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: transparent;
+  background: var(--panel);
+  color: var(--text-dim);
   font-size: 12px;
   cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.type-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 
 .type-chip.active {
-  border-color: var(--primary, #3a7afe);
-  color: var(--primary, #3a7afe);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .active-tags {

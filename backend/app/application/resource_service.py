@@ -327,7 +327,7 @@ class ResourceService:
 
     def _require_entry(self, entry_id: int) -> EntryRead:
         entry = self.entry_repository.get(entry_id)
-        if entry is None:
+        if entry is None or entry.lifecycle_state == LifecycleState.REMOVED:
             raise EntryNotFoundError(
                 f"条目 {entry_id} 不存在",
                 details={"entry_id": entry_id},

@@ -8,9 +8,11 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import EntryModel, EntryTagModel, ResourceModel
+from app.db.models import EntryModel, EntryTagModel, EntryTypeModel, ResourceModel
 from app.db.tag_category_repository import SqliteTagCategoryRepository
 from app.db.tag_repository import SqliteTagRepository
+
+_UNSET = object()
 
 
 class ShareImportRepository:
@@ -43,19 +45,32 @@ class ShareImportRepository:
             self.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             yield
 
-    def create_entry(self, entry: dict, now: datetime, cover_path: str | None = None) -> int:
+    def create_entry(
+        self,
+        entry: dict,
+        now: datetime,
+        cover_path: str | None = None,
+        *,
+        description=_UNSET,
+        review=_UNSET,
+    ) -> int:
+        """写入条目；description / review 可被调用方覆盖（多粒度导入用）。"""
         model = EntryModel(
             share_id=entry["share_id"],
             title=entry["title"].strip(),
             type=entry["type"],
-            description=entry["description"],
-            review=entry["share_review"] or entry["source_review"],
+            description=entry["description"] if description is _UNSET else description,
+            review=(entry["share_review"] or entry["source_review"]) if review is _UNSET else review,
             lifecycle_state="library",
             cover_path=cover_path,
             created_at=now,
             updated_at=now,
         )
         self.session.add(model)
+        self.session.flush()
+        # 旧版分享包没有 types 时只写主体裁；体裁筛选依赖 entry_types，不能漏写。
+        for position, item in enumerate(entry.get("types") or [entry["type"]]):
+            self.session.add(EntryTypeModel(entry_id=model.id, type=item, position=position))
         self.session.flush()
         return model.id
 

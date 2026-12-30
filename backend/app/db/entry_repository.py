@@ -156,6 +156,18 @@ class SqliteEntryRepository:
         self.session.commit()
         return True
 
+    def list_removed(self) -> list[EntryRead]:
+        """回收站里的条目（lifecycle_state=removed），最近移出的在前。"""
+        models = self.session.scalars(
+            select(EntryModel)
+            .where(EntryModel.lifecycle_state == LifecycleState.REMOVED.value)
+            .order_by(EntryModel.updated_at.desc(), EntryModel.id.desc())
+        ).all()
+        return [
+            self._to_read(model, self._list_types(model.id, model.type))
+            for model in models
+        ]
+
     def _list_types(self, entry_id: int, primary_type: str) -> list[EntryType]:
         rows = self.session.scalars(
             select(EntryTypeModel.type)
