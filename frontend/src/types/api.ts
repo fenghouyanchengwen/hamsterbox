@@ -29,9 +29,10 @@ export type EntryType =
 
 /**
  * 条目生命周期。
- * library 正常条目；temporary 是分享时派生的隐藏条目，不出现在列表和检索里。
+ * library 正常条目；temporary 是分享时派生的隐藏条目，不出现在列表和检索里；
+ * removed 是从库中移出、在回收站里的条目（同样不出现在列表和检索里）。
  */
-export type LifecycleState = 'library' | 'temporary'
+export type LifecycleState = 'library' | 'temporary' | 'removed'
 
 /** 资源可用性。missing 表示数据库有记录但磁盘文件不在了。 */
 export type ResourceAvailability = 'present' | 'missing'
@@ -324,6 +325,17 @@ export interface HealthResponse {
 
 export interface VersionResponse {
   version: string
+}
+
+/** GET /api/settings：库文件（library.db）位置 */
+export interface SettingsInfo {
+  library_path: string
+}
+
+/** GET /api/recycle：移出到回收站的条目 */
+export interface RecycleBinResponse {
+  items: Entry[]
+  total: number
 }
 
 /* ------------------------------------------------------------------ */

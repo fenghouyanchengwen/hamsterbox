@@ -1,7 +1,7 @@
 /**
- * 外观设置：主题与界面密度。
+ * 外观设置：主题与条目展示形态（列表 / 图标）。
  *
- * 纯前端能力，不依赖后端接口，因此可以独立于"库位置/重建索引"先做。
+ * 纯前端能力，不依赖后端接口。
  * 设置保存在本机浏览器存储里（localStorage）。
  *
  * 注意：localStorage 按 origin 隔离，`localhost:5173` 与 `127.0.0.1:5173`、
@@ -13,7 +13,6 @@ import { ref, watch } from 'vue'
 
 export type ThemeId = 'light' | 'dark' | 'acorn'
 export type ThemeMode = ThemeId
-export type Density = 'comfortable' | 'compact'
 /** 条目在列表区的展示形态：列表（横向卡片）或图标（网格） */
 export type EntryLayout = 'list' | 'grid'
 
@@ -101,14 +100,12 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
 
 export interface AppearanceSettings {
   theme: ThemeMode
-  density: Density
   entryLayout: EntryLayout
 }
 
 const STORAGE_KEY = 'hamsterbox.appearance'
 const DEFAULTS: AppearanceSettings = {
   theme: 'light',
-  density: 'comfortable',
   entryLayout: 'list',
 }
 
@@ -132,7 +129,6 @@ function read(): AppearanceSettings {
     const parsed = JSON.parse(raw) as Partial<AppearanceSettings>
     return {
       theme: isThemeMode(parsed.theme) ? parsed.theme : DEFAULTS.theme,
-      density: parsed.density === 'compact' ? 'compact' : 'comfortable',
       entryLayout: parsed.entryLayout === 'grid' ? 'grid' : 'list',
     }
   } catch {
@@ -159,7 +155,6 @@ function apply(settings: AppearanceSettings): void {
   const preset = getThemePreset(settings.theme)
   const root = document.documentElement
   root.dataset.theme = preset.id
-  root.dataset.density = settings.density
   // 让原生控件（滚动条、下拉、复选框）跟随主题明暗底色
   root.style.colorScheme = preset.colorScheme
 }
@@ -169,10 +164,6 @@ export const appearance = ref<AppearanceSettings>(read())
 
 export function setTheme(theme: ThemeMode): void {
   appearance.value = { ...appearance.value, theme }
-}
-
-export function setDensity(density: Density): void {
-  appearance.value = { ...appearance.value, density }
 }
 
 export function setEntryLayout(entryLayout: EntryLayout): void {

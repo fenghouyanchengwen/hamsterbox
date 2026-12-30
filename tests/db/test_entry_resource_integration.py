@@ -85,10 +85,11 @@ def test_share_id_duplicate_is_rejected(session: Session) -> None:
     assert session.execute(text("SELECT COUNT(*) FROM entries")).scalar() == 1
 
 
-def test_remove_entry_deletes_resource_rows_but_keeps_file(
+def test_remove_entry_moves_to_recycle_bin_and_purge_deletes_rows(
     session: Session,
     tmp_path: Path,
 ) -> None:
+    """移出库是软删除（进回收站）；彻底删除才清库，两者都不动磁盘文件。"""
     entry_service, resource_service = _services(session)
     entry = entry_service.create_entry(
         EntryCreate(title="联调条目", type=EntryType.GAME)
@@ -107,7 +108,14 @@ def test_remove_entry_deletes_resource_rows_but_keeps_file(
 
     entry_service.remove_entry(entry.id)
 
-    # 数据库里的条目和资源记录都没了。
+    # 软删除：条目与资源记录都还在库里，只是条目标记为 removed（可在回收站恢复）。
+    assert session.execute(text("SELECT COUNT(*) FROM entries")).scalar() == 1
+    assert session.execute(text("SELECT COUNT(*) FROM resources")).scalar() == 1
+    assert session.execute(text("SELECT lifecycle_state FROM entries")).scalar() == "removed"
+
+    entry_service.purge_entry(entry.id)
+
+    # 彻底删除：数据库里的条目和资源记录都没了。
     assert session.execute(text("SELECT COUNT(*) FROM entries")).scalar() == 0
     assert session.execute(text("SELECT COUNT(*) FROM resources")).scalar() == 0
 

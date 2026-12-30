@@ -29,6 +29,7 @@ import {
   type EntryUpdatePayload,
   type HealthResponse,
   type Paginated,
+  type RecycleBinResponse,
   type Resource,
   type ResourceCreatePayload,
   type ResourceDeletePreview,
@@ -40,6 +41,7 @@ import {
   type ShareImportPreview,
   type ShareImportResult,
   type ShareImportSelection,
+  type SettingsInfo,
   type StatsOverview,
   type Tag,
   type TagCategory,
@@ -220,6 +222,50 @@ export async function getHealth(): Promise<HealthResponse> {
 
 export async function getVersion(): Promise<VersionResponse> {
   return request<VersionResponse>('/version')
+}
+
+/** 库文件（library.db）位置，设置页展示用。 */
+export async function getLibraryLocation(): Promise<SettingsInfo> {
+  if (USE_MOCK) {
+    return delay({ library_path: 'data/library.db（演示环境）' })
+  }
+  return request<SettingsInfo>('/settings')
+}
+
+/* ------------------------------------------------------------------ */
+/* 回收站（移出库的条目）                                              */
+/* ------------------------------------------------------------------ */
+
+/** 回收站列表：从库中移出（lifecycle_state=removed）的条目。 */
+export async function listRecycleBin(): Promise<RecycleBinResponse> {
+  if (USE_MOCK) {
+    return delay({ items: [], total: 0 })
+  }
+  return request<RecycleBinResponse>('/recycle')
+}
+
+/** 把回收站里的条目恢复为正式库条目。 */
+export async function restoreEntry(entryId: number): Promise<Entry> {
+  if (USE_MOCK) {
+    fail(404, 'ENTRY_NOT_FOUND', `条目 ${entryId} 不存在`)
+  }
+  return request<Entry>(`/recycle/${entryId}/restore`, { method: 'POST' })
+}
+
+/** 彻底删除回收站里的条目（删除数据库记录与托管封面；不删除磁盘原始文件）。 */
+export async function purgeEntry(entryId: number): Promise<void> {
+  if (USE_MOCK) {
+    return delay(undefined)
+  }
+  return request<void>(`/recycle/${entryId}`, { method: 'DELETE' })
+}
+
+/** 清空回收站。 */
+export async function emptyRecycleBin(): Promise<void> {
+  if (USE_MOCK) {
+    return delay(undefined)
+  }
+  return request<void>('/recycle', { method: 'DELETE' })
 }
 
 /* ------------------------------------------------------------------ */
