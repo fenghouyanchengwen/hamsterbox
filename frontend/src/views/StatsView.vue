@@ -4,12 +4,22 @@ import { computed, onMounted, ref } from 'vue'
 import { getStatsOverview } from '../api/client'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import LoadingSkeleton from '../components/LoadingSkeleton.vue'
+import TagChip from '../components/TagChip.vue'
 import { entryTypeLabel } from '../constants/labels'
-import type { StatsOverview } from '../types/api'
+import type { StatsOverview, TagRef } from '../types/api'
 import { describeApiError } from '../utils/error'
 import { formatBytes } from '../utils/format'
 
-/** 统计看板：条目、资源、空间占用与标签分布。 */
+/**
+ * 统计看板：条目、资源、空间占用与标签分布。
+ *
+ * 标签分布里的标签沿用左侧栏的胶囊样式（左半圆为分类颜色），
+ * 因此需要上层传入 tagRefs 用来查颜色。
+ */
+const props = defineProps<{
+  tagRefs?: TagRef[]
+}>()
+
 const stats = ref<StatsOverview | null>(null)
 const loading = ref(true)
 const errorMessage = ref('')
@@ -37,6 +47,18 @@ const tagMax = computed(() =>
 
 function barWidth(value: number, max: number): string {
   return `${Math.round((value / max) * 100)}%`
+}
+
+const tagColors = computed(() => {
+  const map = new Map<number, string | null>()
+  for (const tag of props.tagRefs ?? []) {
+    map.set(tag.id, tag.color)
+  }
+  return map
+})
+
+function tagColor(tagId: number): string | null {
+  return tagColors.value.get(tagId) ?? null
 }
 </script>
 
@@ -89,11 +111,14 @@ function barWidth(value: number, max: number): string {
         <p v-if="stats.by_tag.length === 0" class="faint">还没有标签使用记录</p>
         <ul v-else class="rows">
           <li v-for="item in stats.by_tag" :key="item.tag_id" class="row">
-            <span class="row-label">{{ item.name }}</span>
+            <span class="row-label tag-label">
+              <TagChip :name="item.name" :color="tagColor(item.tag_id)" />
+            </span>
             <span class="row-track">
               <span class="row-bar" :style="{ width: barWidth(item.count, tagMax) }" />
             </span>
             <span class="row-value">{{ item.count }} 条</span>
+            <span class="row-extra" />
           </li>
         </ul>
       </section>
@@ -103,10 +128,15 @@ function barWidth(value: number, max: number): string {
 
 <style scoped>
 .stats {
+  height: 100%;
+  overflow-y: auto;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  max-width: 720px;
+  gap: 16px;
+  /* 铺满列表+详情两栏的宽度，右侧不再留大片空白 */
+  width: 100%;
+  max-width: none;
 }
 
 .head {
@@ -117,32 +147,32 @@ function barWidth(value: number, max: number): string {
 
 .title {
   margin: 0;
-  font-size: 18px;
+  font-size: 16px;
 }
 
 .cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .card {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px 14px;
+  padding: 16px 18px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--panel);
 }
 
 .card-label {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-dim);
 }
 
 .card-value {
-  font-size: 22px;
+  font-size: 30px;
   line-height: 1.2;
 }
 
@@ -154,18 +184,22 @@ function barWidth(value: number, max: number): string {
 .block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
 }
 
 .block-title {
   margin: 0;
-  font-size: 14px;
+  font-size: 14.5px;
 }
 
 .rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -173,10 +207,16 @@ function barWidth(value: number, max: number): string {
 
 .row {
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr) 56px 72px;
-  gap: 8px;
+  grid-template-columns: 112px minmax(0, 1fr) 64px 88px;
+  gap: 12px;
   align-items: center;
-  font-size: 13px;
+  font-size: 13.5px;
+}
+
+.tag-label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .row-label {
@@ -186,8 +226,8 @@ function barWidth(value: number, max: number): string {
 }
 
 .row-track {
-  height: 8px;
-  border-radius: 4px;
+  height: 12px;
+  border-radius: 6px;
   background: var(--panel-alt);
   overflow: hidden;
 }
@@ -195,7 +235,7 @@ function barWidth(value: number, max: number): string {
 .row-bar {
   display: block;
   height: 100%;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--accent);
 }
 
@@ -203,5 +243,11 @@ function barWidth(value: number, max: number): string {
 .row-extra {
   text-align: right;
   color: var(--text-dim);
+}
+
+@media (max-width: 720px) {
+  .cards {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

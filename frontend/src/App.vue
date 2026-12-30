@@ -290,11 +290,11 @@ function handleUpdated(entry: Entry) {
     </template>
 
     <section v-else-if="pane === 'recycle'" class="settings-pane">
-      <RecycleBinView />
+      <RecycleBinView @changed="refreshToken += 1" />
     </section>
 
     <section v-else-if="pane === 'stats'" class="settings-pane">
-      <StatsView />
+      <StatsView :tag-refs="tagRefs" />
     </section>
 
     <section v-else class="settings-pane">

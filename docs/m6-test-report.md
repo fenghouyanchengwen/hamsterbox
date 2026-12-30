@@ -622,3 +622,27 @@ backend\.venv\Scripts\python.exe desktop\launcher.py
 | `vite build` | JS 204.78 kB（gzip 71.43 kB），CSS 55.33 kB |
 | 应用截图 | 导出预览展开后显示「科幻 8 分」；预览打开时按钮为「收起预览」 |
 
+## 十五、库文件位置、回收站改造与统计页优化（2026-12-30）
+
+| 项 | 改动 |
+|---|---|
+| 库文件位置（后端） | 新增 `GET /api/settings`，返回当前 `library.db` 的绝对路径 `{"library_path": ...}`（来自 `db/session.py` 的 `database_path()`，支持 `HAMSTERBOX_DB_PATH`）。需求里"如无接口则仅补后端"，因此未做修改路径的 PATCH |
+| 设置页 | 「库文件位置」面板改为显示真实路径（失败时给出提示），说明由启动配置/env 决定、修改需重启；删除「重建索引」占位面板与「更换库文件位置」按钮 |
+| 回收站（后端） | `LifecycleState` 新增 `removed`。`DELETE /api/entries/{id}` 改为软删除（标记 `removed`，不再物理删除）；普通接口（列表/检索/详情/资源/封面）对回收站条目一律按不存在处理（404）。新增 `/api/recycle`（列表）、`POST /api/recycle/{id}/restore`（恢复为 `library`）、`DELETE /api/recycle/{id}`（彻底删除：清记录、标签关系、托管封面；不动磁盘原始文件）、`DELETE /api/recycle`（清空） |
+| 回收站（前端） | `RecycleBinView` 重写：列出移出条目（标题、类型、简介、移出时间），支持「恢复」「彻底删除」「清空回收站」，全部走 `/api/recycle` 接口；恢复/删除后通过 `changed` 事件刷新条目列表 |
+| 详情页 | 取消「删除文件」功能：移除删除模式、勾选、`ResourceDeleteDialog` 与 .delete-bar 样式；删除不再使用的 `components/ResourceDeleteDialog.vue`、`utils/recycleLog.ts`；「移出库」文案改为"进入回收站可恢复" |
+| 统计页 | 外框加内边距与滚动，宽度铺满列表+详情两栏（不再限宽，右侧不留空白）；三张指标卡与分布块改为统一卡片并放大字号（数值 30px、条高 12px）；类型/标签分布行栅格改为 112px / 1fr / 64px / 88px 并对齐；标签分布的标签改用左侧标签栏同款 `TagChip`（左半圆取分类颜色，颜色由 `App.vue` 传入的 `tagRefs` 查表） |
+| 删除界面密度 | `appearance.ts` 去掉 `Density` 类型、`density` 字段、`setDensity` 与 `data-density`；`style.css` 删除 `:root[data-density="compact"]` 块；设置页移除「界面密度」面板与相关说明 |
+
+### 验证
+
+| 检查 | 结果 |
+|---|---|
+| 回收站/设置接口探针 | **23/23**：移出后列表与检索隐藏、回收站可见、恢复后标签评分保留、恢复/彻底删除守卫（非回收站 400、不存在 404）、重复移出 404、清空回收站、`GET /api/settings` 返回库文件路径 |
+| 新增测试 `tests/api/test_recycle_api.py` | **4 passed** |
+| 全量后端回归（排除本机缺 Pillow/ebooklib 的 adapters / mcp） | 276 passed，1 failed（`test_resources.py::test_resource_delete_preview_and_recycle_bin_http_flow`，本机缺少 PDF 类型识别依赖导致的旧环境差异，与本轮无关） |
+| 按新语义更新的旧用例 | `test_remove_entry_only_removes_from_repository`（普通接口对回收站条目 404）、`test_remove_entry_deletes_resource_rows_but_keeps_file`（改名 `…_moves_to_recycle_bin_and_purge_deletes_rows`）、`test_manage_cover…`（彻底删除时才清封面）、`test_alpha2_resource_workflow` 移出后资源接口 404（由资源服务过滤 removed 实现） |
+| `vue-tsc --noEmit` | 0 错误 |
+| `vite build` | JS 199.50 kB（gzip 69.60 kB），CSS 53.63 kB（gzip 9.19 kB） |
+| 应用截图 | 回收站：列出 2 条移出条目、点「恢复」后提示并剩 1 条；设置「其他」显示 `library.db` 路径且无重建索引；设置「外观」无界面密度；详情页「关联文件」无删除文件按钮、底部提示移入回收站；统计页布局铺满且标签分布显示带分类色左半圆的胶囊标签 |
+

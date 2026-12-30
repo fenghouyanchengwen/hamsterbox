@@ -24,7 +24,6 @@ import {
 import EmptyState from '../components/EmptyState.vue'
 import ErrorBanner from '../components/ErrorBanner.vue'
 import RatingScale from '../components/RatingScale.vue'
-import ResourceDeleteDialog from '../components/ResourceDeleteDialog.vue'
 import TagChip from '../components/TagChip.vue'
 import TagPicker from '../components/TagPicker.vue'
 import type {
@@ -399,41 +398,6 @@ async function clearCover(): Promise<void> {
 const resourceBusyId = ref<number | null>(null)
 const confirmDetachId = ref<number | null>(null)
 
-/** 删除模式：逐文件勾选后交给 ResourceDeleteDialog 做二次确认 */
-const deleteMode = ref(false)
-const deleteSelected = ref<number[]>([])
-const showDeleteDialog = ref(false)
-
-const allDeleteSelected = computed(
-  () => resources.value.length > 0 && deleteSelected.value.length === resources.value.length,
-)
-
-function toggleDeleteMode(): void {
-  deleteMode.value = !deleteMode.value
-  deleteSelected.value = []
-  confirmDetachId.value = null
-}
-
-function toggleDeleteSelect(resourceId: number): void {
-  deleteSelected.value = deleteSelected.value.includes(resourceId)
-    ? deleteSelected.value.filter((id) => id !== resourceId)
-    : [...deleteSelected.value, resourceId]
-}
-
-function toggleSelectAllForDelete(): void {
-  deleteSelected.value = allDeleteSelected.value
-    ? []
-    : resources.value.map((item) => item.id)
-}
-
-function handleDeleted(): void {
-  showDeleteDialog.value = false
-  deleteMode.value = false
-  deleteSelected.value = []
-  infoMessage.value = '已把所选文件移入系统回收站'
-  void loadAll()
-}
-
 async function addFiles() {
   errorMessage.value = ''
   infoMessage.value = ''
@@ -718,7 +682,6 @@ watch(
             </div>
             <p class="faint">
               支持 PNG、JPEG、WebP，最大 {{ COVER_MAX_BYTES / (1024 * 1024) }} MiB。
-              上传后由软件保存一份副本，原文件不受影响。
             </p>
           </div>
         </div>
@@ -745,33 +708,8 @@ watch(
             <span v-if="!bridgeReady" class="faint" title="需要桌面窗口才能拿到文件真实路径">
               浏览器中不可用
             </span>
-            <button
-              class="btn"
-              type="button"
-              :disabled="resources.length === 0"
-              @click="toggleDeleteMode"
-            >
-              {{ deleteMode ? '退出删除' : '删除文件' }}
-            </button>
             <button class="btn" type="button" @click="addFiles">添加文件</button>
           </div>
-        </div>
-
-        <div v-if="deleteMode" class="delete-bar">
-          <span class="faint">
-            勾选要删除的文件：已选 {{ deleteSelected.length }} / {{ resources.length }}
-          </span>
-          <button class="link" type="button" @click="toggleSelectAllForDelete">
-            {{ allDeleteSelected ? '全不选' : '全选' }}
-          </button>
-          <button
-            class="btn btn-danger"
-            type="button"
-            :disabled="deleteSelected.length === 0"
-            @click="showDeleteDialog = true"
-          >
-            删除所选（{{ deleteSelected.length }}）
-          </button>
         </div>
 
         <p v-if="loading" class="faint">加载中…</p>
@@ -785,13 +723,6 @@ watch(
         <ul v-else class="resource-list">
           <li v-for="resource in resources" :key="resource.id" class="resource-item">
             <div class="resource-row">
-              <input
-                v-if="deleteMode"
-                type="checkbox"
-                :checked="deleteSelected.includes(resource.id)"
-                :aria-label="`选择 ${resource.file_name}`"
-                @change="toggleDeleteSelect(resource.id)"
-              />
               <div class="resource-main">
                 <span class="resource-name" :title="resource.file_name">
                   {{ resource.file_name }}
@@ -853,13 +784,13 @@ watch(
         <button class="btn btn-danger" type="button" @click="confirmRemove = true">
           移出库
         </button>
-        <span class="faint">只从软件里移除记录，不会删除磁盘文件。</span>
+        <span class="faint">移出后条目会进入回收站，可随时恢复；磁盘文件不会被删除。</span>
       </template>
 
       <template v-else>
         <div class="confirm">
           <p class="confirm-text">
-            确认把「{{ entry.title }}」移出库？磁盘上的文件不会被删除。
+            确认把「{{ entry.title }}」移出库？条目会进入回收站，磁盘上的文件不会被删除。
           </p>
           <div class="confirm-actions">
             <button class="btn" type="button" :disabled="busy" @click="confirmRemove = false">
@@ -872,13 +803,6 @@ watch(
         </div>
       </template>
     </footer>
-
-    <ResourceDeleteDialog
-      v-if="showDeleteDialog"
-      :resource-ids="deleteSelected"
-      @close="showDeleteDialog = false"
-      @done="handleDeleted"
-    />
   </div>
 </template>
 
@@ -894,34 +818,6 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.delete-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 8px 10px;
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-}
-
-.delete-bar .faint {
-  color: var(--danger-ink);
-}
-
-.link {
-  padding: 2px 6px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--accent);
-  font-size: 12px;
-}
-
-.link:hover {
-  background: var(--accent-soft);
 }
 
 .header {

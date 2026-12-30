@@ -70,6 +70,9 @@ class EntryRepository(Protocol):
     def delete(self, entry_id: int) -> bool:
         ...
 
+    def list_removed(self) -> list[EntryRead]:
+        ...
+
 
 class ResourceRepository(Protocol):
     def create(

@@ -56,6 +56,8 @@ def _normalize_entry_types(values: list[EntryType]) -> list[EntryType]:
 class LifecycleState(str, Enum):
     LIBRARY = "library"
     TEMPORARY = "temporary"
+    # 从库中移出、进入回收站的条目：不出现在列表/检索/统计，可在回收站里恢复或彻底删除
+    REMOVED = "removed"
 
 
 class EntryCreate(BaseModel):

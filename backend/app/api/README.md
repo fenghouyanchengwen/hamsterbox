@@ -50,12 +50,17 @@
 | POST | `/api/entries/temporary` | 新建"仅用于分享"的临时条目（不出现在列表与检索） | 成员六、二 |
 | GET | `/api/entries/{entry_id}` | 条目详情 | 成员二 |
 | PATCH | `/api/entries/{entry_id}` | 编辑标题、类型、简介、封面和整体评价 | 成员二 |
-| DELETE | `/api/entries/{entry_id}` | 移出库，不删除磁盘文件 | 成员二 |
+| DELETE | `/api/entries/{entry_id}` | 移出库（软删除，条目进入回收站；不删除磁盘文件） | 成员二、六 |
 | POST | `/api/entries/{entry_id}/promote` | 把临时条目保存为正式库条目（可选带 `review`） | 成员六、二 |
 | DELETE | `/api/entries/{entry_id}/temporary` | 丢弃临时条目（正式条目会被拒绝） | 成员六、二 |
 | GET | `/api/entries/{entry_id}/cover` | 读取软件内托管封面图片二进制（支持 `ETag`/`304`） | 成员二 |
 | PUT | `/api/entries/{entry_id}/cover` | 上传图片字节并托管存储为条目封面（PNG/JPEG/WebP，≤ 5 MiB） | 成员二 |
 | DELETE | `/api/entries/{entry_id}/cover` | 移除条目封面并自动清理无引用托管文件 | 成员二 |
+| GET | `/api/recycle` | 回收站列表（`lifecycle_state="removed"` 的条目） | 成员六 |
+| POST | `/api/recycle/{entry_id}/restore` | 把回收站条目恢复为 `library` | 成员六 |
+| DELETE | `/api/recycle/{entry_id}` | 彻底删除回收站条目（清库内记录与托管封面，不动磁盘原始文件） | 成员六 |
+| DELETE | `/api/recycle` | 清空回收站 | 成员六 |
+| GET | `/api/settings` | 返回当前库文件（`library.db`）绝对路径 `{"library_path": "..."}` | 成员六 |
 
 `GET /api/entries` 查询参数：
 

@@ -1,27 +1,108 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 
-import { clearRecycleLog, loadRecycleLog, type RecycleLogEntry } from '../utils/recycleLog'
-import { formatBytes, formatDateTime } from '../utils/format'
+import {
+  emptyRecycleBin,
+  listRecycleBin,
+  purgeEntry,
+  restoreEntry,
+} from '../api/client'
+import ErrorBanner from '../components/ErrorBanner.vue'
+import LoadingSkeleton from '../components/LoadingSkeleton.vue'
+import { entryTypesLabel } from '../constants/labels'
+import type { Entry } from '../types/api'
+import { describeApiError } from '../utils/error'
+import { formatDateTime } from '../utils/format'
 
 /**
- * 回收站说明页。
+ * 回收站：管理「移出库」的条目。
  *
- * 后端删除文件时调用的是**系统回收站**（`adapters/recycle_bin.py`），没有提供
- * "列出回收站内容 / 恢复" 的接口 —— 那是重复实现 Windows 的能力，也有越权风险。
- * 因此这里只做两件事：说明删除去向、展示本机的最近删除记录，并给出恢复路径。
+ * 移出库（DELETE /api/entries/{id}）不再立刻删记录，而是把 lifecycle_state 标成 removed，
+ * 条目从列表/检索/统计里消失，但仍可在这里恢复到库中，或彻底删除（清掉数据库记录与
+ * 托管封面副本；磁盘上的原始资源文件始终不动）。
  */
-const entries = ref<RecycleLogEntry[]>([])
+const emit = defineEmits<{
+  /** 恢复或彻底删除后通知上层刷新条目列表 */
+  (e: 'changed'): void
+}>()
 
-function refresh(): void {
-  entries.value = loadRecycleLog()
+const items = ref<Entry[]>([])
+const loading = ref(true)
+const errorMessage = ref('')
+const infoMessage = ref('')
+const busyId = ref<number | null>(null)
+const emptying = ref(false)
+
+async function load(): Promise<void> {
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    const result = await listRecycleBin()
+    items.value = result.items
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '无法加载回收站')
+  } finally {
+    loading.value = false
+  }
 }
 
-onMounted(refresh)
+onMounted(load)
 
-function clear(): void {
-  clearRecycleLog()
-  refresh()
+async function restore(entry: Entry): Promise<void> {
+  busyId.value = entry.id
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    await restoreEntry(entry.id)
+    infoMessage.value = `已恢复「${entry.title}」到库中`
+    await load()
+    emit('changed')
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '恢复失败')
+  } finally {
+    busyId.value = null
+  }
+}
+
+async function purge(entry: Entry): Promise<void> {
+  if (typeof window !== 'undefined' && !window.confirm(`彻底删除「${entry.title}」后无法恢复，确定继续吗？`)) {
+    return
+  }
+  busyId.value = entry.id
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    await purgeEntry(entry.id)
+    infoMessage.value = `已彻底删除「${entry.title}」`
+    await load()
+    emit('changed')
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '彻底删除失败')
+  } finally {
+    busyId.value = null
+  }
+}
+
+async function emptyAll(): Promise<void> {
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(`确定清空回收站里的 ${items.value.length} 个条目吗？清空后无法恢复。`)
+  ) {
+    return
+  }
+  emptying.value = true
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    await emptyRecycleBin()
+    infoMessage.value = '回收站已清空'
+    await load()
+    emit('changed')
+  } catch (error) {
+    errorMessage.value = describeApiError(error, '清空回收站失败')
+  } finally {
+    emptying.value = false
+  }
 }
 </script>
 
@@ -30,58 +111,70 @@ function clear(): void {
     <header class="head">
       <div>
         <h2 class="title">回收站</h2>
-        <p class="faint">删除的文件进入系统回收站，仓鼠盒不另行保存副本</p>
+        <p class="faint">从库中移出的条目会先放在这里，可以恢复或彻底删除</p>
       </div>
-      <button class="btn" type="button" :disabled="entries.length === 0" @click="clear">
-        清空本页记录
+      <button
+        class="btn"
+        type="button"
+        :disabled="loading || emptying || items.length === 0"
+        @click="emptyAll"
+      >
+        {{ emptying ? '清空中…' : '清空回收站' }}
       </button>
     </header>
 
-    <div class="panel">
+    <p v-if="errorMessage" class="banner error">{{ errorMessage }}</p>
+    <p v-if="infoMessage" class="banner info">{{ infoMessage }}</p>
+
+    <LoadingSkeleton v-if="loading" :rows="4" />
+
+    <div v-else class="panel">
       <div class="panel-head">
-        <span class="panel-title">怎么找回文件</span>
+        <span class="panel-title">已移出的条目</span>
+        <span class="badge">{{ items.length }} 个</span>
       </div>
       <div class="panel-body">
-        <ol class="steps">
-          <li>按 <code>Win + E</code> 打开资源管理器。</li>
-          <li>在地址栏输入 <code>shell:RecycleBinFolder</code> 并回车，打开系统回收站。</li>
-          <li>找到对应文件，右键选择「还原」，文件会回到删除前的位置。</li>
-        </ol>
-        <p class="faint">
-          注意：清空系统回收站后无法恢复。仓鼠盒只负责把文件**移入**回收站，
-          不做永久删除，也不代替系统管理回收站内容。
-        </p>
-      </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <span class="panel-title">最近删除</span>
-        <span class="badge">{{ entries.length }} 批</span>
-      </div>
-      <div class="panel-body">
-        <p v-if="entries.length === 0" class="faint">
-          还没有删除记录。删除文件后，这里会留下一份本机日志，方便回忆删了什么。
+        <p v-if="items.length === 0" class="faint empty">
+          回收站是空的。
         </p>
 
-        <div v-for="(entry, index) in entries" :key="`${entry.at}-${index}`" class="batch">
-          <p class="batch-head">
-            <span>{{ formatDateTime(entry.at) }}</span>
-            <span class="faint">{{ entry.files.length }} 个文件</span>
-          </p>
-          <ul class="file-list">
-            <li v-for="file in entry.files" :key="file.name + String(file.size)" class="file">
-              <span class="file-name">{{ file.name }}</span>
-              <span class="faint">{{ formatBytes(file.size) }}</span>
-            </li>
-          </ul>
-        </div>
+        <ul v-else class="list">
+          <li v-for="entry in items" :key="entry.id" class="row">
+            <div class="row-main">
+              <div class="row-title">
+                <span class="title-text">{{ entry.title }}</span>
+                <span class="badge">{{ entryTypesLabel(entry) }}</span>
+              </div>
+              <p class="row-desc">
+                {{ entry.description || '（无简介）' }}
+              </p>
+              <p class="row-meta faint">移出时间：{{ formatDateTime(entry.updated_at) }}</p>
+            </div>
+            <div class="row-actions">
+              <button
+                class="btn btn-primary"
+                type="button"
+                :disabled="busyId === entry.id"
+                @click="restore(entry)"
+              >
+                恢复
+              </button>
+              <button
+                class="btn btn-danger"
+                type="button"
+                :disabled="busyId === entry.id"
+                @click="purge(entry)"
+              >
+                彻底删除
+              </button>
+            </div>
+          </li>
+        </ul>
       </div>
     </div>
 
     <p class="faint note">
-      这份记录只保存在本机浏览器存储里，按地址隔离（<code>127.0.0.1</code> 与
-      <code>localhost</code> 各一份），最多保留最近 20 批。
+      彻底删除只会清掉仓鼠盒里的条目记录、标签关系与托管封面副本；关联的磁盘原始文件始终保留。
     </p>
   </div>
 </template>
@@ -108,61 +201,92 @@ function clear(): void {
   font-size: 16px;
 }
 
-.steps {
+.banner {
   margin: 0;
-  padding-left: 20px;
-  font-size: 13px;
-  line-height: 1.9;
-}
-
-.batch {
-  border: 1px solid var(--border);
+  padding: 8px 10px;
   border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.batch-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  background: var(--panel-alt);
   font-size: 12.5px;
 }
 
-.file-list {
+.banner.error {
+  background: rgb(220 38 38 / 10%);
+  color: #b91c1c;
+}
+
+.banner.info {
+  background: rgb(91 143 249 / 10%);
+  color: var(--accent);
+}
+
+.empty {
+  padding: 6px 2px;
+}
+
+.list {
   margin: 0;
   padding: 0;
   list-style: none;
+  display: flex;
+  flex-direction: column;
 }
 
-.file {
+.row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.row:first-child {
+  border-top: none;
+}
+
+.row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.row-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 5px 10px;
-  border-top: 1px solid var(--border);
-  font-size: 12.5px;
+  gap: 8px;
+  min-width: 0;
 }
 
-.file-name {
+.title-text {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.row-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.note {
-  padding: 0 2px;
+.row-meta {
+  margin: 0;
+  font-size: 12px;
 }
 
-code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--panel-alt);
-  font-family: Consolas, "Courier New", monospace;
-  font-size: 11.5px;
+.row-actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.note {
+  padding: 0 2px;
 }
 </style>

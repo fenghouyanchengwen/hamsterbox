@@ -1,15 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
-import { getVersion } from '../api/client'
-import {
-  THEME_PRESETS,
-  appearance,
-  getThemePreset,
-  setDensity,
-  setTheme,
-  type Density,
-} from '../appearance'
+import { getLibraryLocation, getVersion } from '../api/client'
+import { THEME_PRESETS, appearance, getThemePreset, setTheme } from '../appearance'
 import RatingScale from '../components/RatingScale.vue'
 import TagChip from '../components/TagChip.vue'
 import TagManager from '../components/TagManager.vue'
@@ -17,7 +10,7 @@ import TagManager from '../components/TagManager.vue'
 /**
  * 设置页。
  *
- * 分区：外观（已完成）、标签管理（已完成）、其他（等后端接口）。
+ * 分区：外观（已完成）、标签管理（已完成）、其他。
  * 外观是纯前端能力，不依赖任何接口，所以先做它。
  */
 const emit = defineEmits<{
@@ -29,18 +22,14 @@ type Section = 'appearance' | 'tags' | 'other'
 const section = ref<Section>('appearance')
 
 const sections: { value: Section; label: string; hint: string }[] = [
-  { value: 'appearance', label: '外观', hint: '主题与界面密度' },
+  { value: 'appearance', label: '外观', hint: '主题配色' },
   { value: 'tags', label: '标签管理', hint: '分类与标签的增删改' },
-  { value: 'other', label: '其他', hint: '库位置、索引与版本' },
-]
-
-const densityOptions: { value: Density; label: string }[] = [
-  { value: 'comfortable', label: '舒适' },
-  { value: 'compact', label: '紧凑' },
+  { value: 'other', label: '其他', hint: '库文件位置与版本' },
 ]
 
 const previewScore = ref<number | null>(9)
 const version = ref('—')
+const libraryPath = ref('—')
 
 onMounted(async () => {
   try {
@@ -48,6 +37,12 @@ onMounted(async () => {
     version.value = info.version
   } catch {
     version.value = '未知'
+  }
+  try {
+    const info = await getLibraryLocation()
+    libraryPath.value = info.library_path
+  } catch {
+    libraryPath.value = '无法读取（后端未提供 /api/settings）'
   }
 })
 
@@ -221,67 +216,35 @@ const currentTheme = computed(() => getThemePreset(appearance.value.theme))
                 </div>
               </button>
             </div>
-            <p class="faint">
-              点击卡片即可实时切换全局配色，首次打开默认使用「默认浅色」。
-            </p>
           </div>
         </div>
 
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">界面密度</span>
-          </div>
-          <div class="panel-body">
-            <div class="segmented">
-              <button
-                v-for="option in densityOptions"
-                :key="option.value"
-                class="segmented-item"
-                :class="{ active: appearance.density === option.value }"
-                type="button"
-                @click="setDensity(option.value)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-            <p class="faint">紧凑模式会缩小间距与控件高度，屏幕较小时一屏能看到更多条目。</p>
-          </div>
-        </div>
-
-        <p class="faint moved-hint">
-          条目视图（列表 / 图标）的切换已移到「全部条目」页顶部，随用随切。
-        </p>
-
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">实时预览</span>
+            <span class="panel-title">主题预览</span>
           </div>
           <div class="panel-body">
             <div class="preview">
               <div class="preview-card">
                 <div class="preview-head">
-                  <div class="preview-title">三体（全集）</div>
-                  <span class="badge">书籍</span>
+                  <div class="preview-title">标题</div>
+                  <span class="badge">类型</span>
                 </div>
-                <div class="preview-desc">科幻长篇三部曲，从文革背景写到宇宙终结。</div>
+                <div class="preview-desc">我是简介。</div>
                 <div class="preview-tags">
-                  <TagChip name="科幻硬核" :color="currentTheme.preview.accent" active />
+                  <TagChip name="标签评分" :color="currentTheme.preview.accent" active />
                   <RatingScale :rating="previewScore" @change="previewScore = $event" />
                 </div>
                 <div class="preview-actions">
                   <button class="btn btn-primary" type="button">主按钮</button>
                   <button class="btn" type="button">次按钮</button>
-                  <button class="btn btn-danger" type="button">危险</button>
+                  <button class="btn btn-danger" type="button">危险按钮</button>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <p class="faint note">
-          外观设置保存在本机（浏览器存储），不上传、不随分享包传递。
-          注意它按地址隔离：<code>127.0.0.1</code> 与 <code>localhost</code> 是两份不同的存储。
-        </p>
       </template>
 
       <!-- 标签管理 -->
@@ -294,25 +257,18 @@ const currentTheme = computed(() => getThemePreset(appearance.value.theme))
         <div class="panel">
           <div class="panel-head">
             <span class="panel-title">库文件位置</span>
-            <span class="badge warn">待接口</span>
+            <span class="badge">当前</span>
           </div>
           <div class="panel-body">
+            <div class="about-row">
+              <span>library.db 路径</span>
+              <code class="library-path" :title="libraryPath">{{ libraryPath }}</code>
+            </div>
             <p class="faint">
-              数据层已支持（<code>app_setting_repository.py</code>、<code>db/backup.py</code>），
-              但后端还没有 <code>/api/settings</code> 路由，界面先占位。
+              这里显示的是 SQLite 主库文件的绝对路径（不是资源文件的路径）。
+              库文件位置由启动配置决定：默认是仓库下的 <code>data/library.db</code>，
+              可用环境变量 <code>HAMSTERBOX_DB_PATH</code> 覆盖；修改后需重启应用生效。
             </p>
-            <button class="btn" type="button" disabled>更换库文件位置</button>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">重建索引</span>
-            <span class="badge warn">待接口</span>
-          </div>
-          <div class="panel-body">
-            <p class="faint">标题与标签索引损坏时的修复入口，需要后端提供重建接口。</p>
-            <button class="btn" type="button" disabled>重建索引</button>
           </div>
         </div>
 
@@ -721,6 +677,13 @@ const currentTheme = computed(() => getThemePreset(appearance.value.theme))
   padding: 4px 0;
   border-bottom: 1px dashed var(--border);
   font-size: 12.5px;
+}
+
+.library-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  user-select: all;
 }
 
 code {

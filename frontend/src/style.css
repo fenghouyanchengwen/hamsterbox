@@ -6,7 +6,7 @@
  * - 组件样式写在自己的 <style scoped> 里
  *
  * 主题由 appearance.ts 控制：它会在 <html> 上设置
- *   data-theme="light" | "dark" | "acorn"   与   data-density="comfortable" | "compact"
+ *   data-theme="light" | "dark" | "acorn"
  */
 
 :root {
@@ -177,18 +177,6 @@
 
   --star-hover-bg: rgb(196 106 43 / 15%);
   --star-disabled-fill: #c7b49b;
-}
-
-/* 紧凑密度：缩小圆角、间距与控制件内边距 */
-:root[data-density="compact"] {
-  --radius: 8px;
-  --radius-sm: 5px;
-  --gap: 10px;
-  --gap-sm: 6px;
-  --control-pad-y: 4px;
-  --control-pad-x: 10px;
-  --row-gap: 7px;
-  font-size: 13.5px;
 }
 
 * {
